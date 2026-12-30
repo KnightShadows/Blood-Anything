@@ -1,6 +1,6 @@
 namespace bloodport.cli
 
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.1.1"
 
 pub fn help_text() -> str {
     let b = std.bytes.Bytes.new()
