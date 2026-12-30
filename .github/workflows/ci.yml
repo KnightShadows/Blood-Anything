@@ -73,28 +73,31 @@ jobs:
         run: blood test
 
       - name: Build native binary
-        run: blood build -o ${{ matrix.bin }}
+        shell: bash
+        run: |
+          mkdir -p bin
+          blood build -o bin/${{ matrix.bin }}
 
       - name: Smoke test binary (Unix)
         if: runner.os != 'Windows'
         run: |
-          ./${{ matrix.bin }} --version
-          ./${{ matrix.bin }} help > /dev/null
-          ./${{ matrix.bin }} languages > /dev/null
-          ./${{ matrix.bin }} selftest
+          ./bin/${{ matrix.bin }} --version
+          ./bin/${{ matrix.bin }} help > /dev/null
+          ./bin/${{ matrix.bin }} languages > /dev/null
+          ./bin/${{ matrix.bin }} selftest
 
       - name: Smoke test binary (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          .\${{ matrix.bin }} --version
-          .\${{ matrix.bin }} help | Out-Null
-          .\${{ matrix.bin }} languages | Out-Null
-          .\${{ matrix.bin }} selftest
+          .\bin\${{ matrix.bin }} --version
+          .\bin\${{ matrix.bin }} help | Out-Null
+          .\bin\${{ matrix.bin }} languages | Out-Null
+          .\bin\${{ matrix.bin }} selftest
 
       - name: Upload built binary
         uses: actions/upload-artifact@v4
         with:
           name: bloodport-${{ matrix.os }}
-          path: ${{ matrix.bin }}
+          path: bin/${{ matrix.bin }}
           if-no-files-found: error

@@ -71,33 +71,36 @@ jobs:
         run: blood test
 
       - name: Build release binary
-        run: blood build --release -o ${{ matrix.bin }}
+        shell: bash
+        run: |
+          mkdir -p bin
+          blood build --release -o bin/${{ matrix.bin }}
 
       - name: Smoke test binary (Unix)
         if: runner.os != 'Windows'
         run: |
-          ./${{ matrix.bin }} --version
-          ./${{ matrix.bin }} selftest
+          ./bin/${{ matrix.bin }} --version
+          ./bin/${{ matrix.bin }} selftest
 
       - name: Smoke test binary (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          .\${{ matrix.bin }} --version
-          .\${{ matrix.bin }} selftest
+          .\bin\${{ matrix.bin }} --version
+          .\bin\${{ matrix.bin }} selftest
 
       - name: Package release archive (Unix)
         if: runner.os != 'Windows'
         run: |
           mkdir -p dist
-          tar -czf "dist/${{ matrix.archive }}" "${{ matrix.bin }}" README.md LICENSE
+          tar -czf "dist/${{ matrix.archive }}" -C bin "${{ matrix.bin }}" -C .. README.md LICENSE
 
       - name: Package release archive (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path "${{ matrix.bin }}", "README.md", "LICENSE" -DestinationPath "dist\${{ matrix.archive }}" -Force
+          Compress-Archive -Path "bin\${{ matrix.bin }}", "README.md", "LICENSE" -DestinationPath "dist\${{ matrix.archive }}" -Force
 
       - name: Upload release archive
         uses: actions/upload-artifact@v4
