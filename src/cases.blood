@@ -33,7 +33,7 @@ pub fn load_cases(path: str) -> Vec<CaseRecord> needs { std.sys.Fs } {
 }
 
 pub fn save_cases(path: str, items: Vec<CaseRecord>) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let out = std.bytes.Bytes.new()
+    let out = std.bytes.Bytes.with_capacity(items.len() * 64u64)
     for item in items {
         out.push_str(std.json.encode(item))
         out.push_byte(10u8)

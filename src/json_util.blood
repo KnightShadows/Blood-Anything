@@ -1,12 +1,11 @@
 namespace bloodport.json_util
 
 pub fn quote(s: str) -> str {
-    let out = std.bytes.Bytes.with_capacity(s.len() + 2u64)
+    let len = s.len()
+    let out = std.bytes.Bytes.with_capacity(len + 2u64)
     out.push_byte(34u8)
-    let b = std.bytes.of_str(s)
-    let v = b.view_of()
-    for i in 0..v.len() {
-        let ch = v[i]
+    for i in 0..len {
+        let ch = s.byte(i)
         if ch == 34u8 {
             out.push_str("\\\"")
         } else if ch == 92u8 {
@@ -39,7 +38,7 @@ pub fn opt_str(o: Option<str>) -> str {
 }
 
 pub fn str_vec(items: Vec<str>) -> str {
-    let out = std.bytes.Bytes.new()
+    let out = std.bytes.Bytes.with_capacity(items.len() * 16u64 + 2u64)
     out.push_byte(91u8)
     for i in 0..items.len() {
         if i > 0u64 {

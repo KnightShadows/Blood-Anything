@@ -26,67 +26,94 @@ pub struct AnalysisReport {
     pub risks: Vec<RiskFinding>,
 }
 
-fn has_any(text: str, needles: Vec<str>) -> bool {
-    for n in needles {
-        if text.contains(n) {
-            return true
-        }
-    }
-    false
+fn has_fs_effect(text: str) -> bool {
+    text.contains("readFile")
+        || text.contains("writeFile")
+        || text.contains("open(")
+        || text.contains("fs::")
+        || text.contains("os.Open")
+        || text.contains("std.sys.Fs")
+}
+
+fn has_net_effect(text: str) -> bool {
+    text.contains("fetch(")
+        || text.contains("http")
+        || text.contains("socket")
+        || text.contains("TcpStream")
+        || text.contains("net.Dial")
+}
+
+fn has_console_effect(text: str) -> bool {
+    text.contains("console.log")
+        || text.contains("println!")
+        || text.contains("print(")
+        || text.contains("fmt.Print")
+        || text.contains("Stdio")
+}
+
+fn has_error_effect(text: str) -> bool {
+    text.contains("throw ")
+        || text.contains("panic!")
+        || text.contains("raise ")
+        || text.contains("Result<")
+        || text.contains("fails {")
 }
 
 fn infer_effects(text: str) -> str {
-    let effects = Vec.new<str>()
+    let f = has_fs_effect(text)
+    let n = has_net_effect(text)
+    let c = has_console_effect(text)
+    let e = has_error_effect(text)
 
-    let fs_needles = Vec.new<str>()
-    fs_needles.push("readFile")
-    fs_needles.push("writeFile")
-    fs_needles.push("open(")
-    fs_needles.push("fs::")
-    fs_needles.push("os.Open")
-    fs_needles.push("std.sys.Fs")
-    if has_any(text, fs_needles) {
-        effects.push("Fs")
+    if !f && !n && !c && !e {
+        return "Pure"
+    }
+    if f && !n && !c && !e {
+        return "Fs"
+    }
+    if !f && n && !c && !e {
+        return "Net"
+    }
+    if !f && !n && c && !e {
+        return "Console"
+    }
+    if !f && !n && !c && e {
+        return "Error"
     }
 
-    let net_needles = Vec.new<str>()
-    net_needles.push("fetch(")
-    net_needles.push("http")
-    net_needles.push("socket")
-    net_needles.push("TcpStream")
-    net_needles.push("net.Dial")
-    if has_any(text, net_needles) {
-        effects.push("Net")
+    let out = std.bytes.Bytes.with_capacity(24u64)
+    if f {
+        out.push_str("Fs")
     }
+    if n {
+        if out.len() > 0u64 { out.push_byte(44u8) }
+        out.push_str("Net")
+    }
+    if c {
+        if out.len() > 0u64 { out.push_byte(44u8) }
+        out.push_str("Console")
+    }
+    if e {
+        if out.len() > 0u64 { out.push_byte(44u8) }
+        out.push_str("Error")
+    }
+    out.to_str() ?? "Pure"
+}
 
-    let console_needles = Vec.new<str>()
-    console_needles.push("console.log")
-    console_needles.push("println!")
-    console_needles.push("print(")
-    console_needles.push("fmt.Print")
-    console_needles.push("Stdio")
-    if has_any(text, console_needles) {
-        effects.push("Console")
-    }
-
-    let err_needles = Vec.new<str>()
-    err_needles.push("throw ")
-    err_needles.push("panic!")
-    err_needles.push("raise ")
-    err_needles.push("Result<")
-    err_needles.push("fails {")
-    if has_any(text, err_needles) {
-        effects.push("Error")
-    }
-
-    if effects.is_empty() {
-        "Pure"
-    } else {
-        std.text.join(effects, ",")
-    }
+fn has_any_risk(text: str) -> bool {
+    text.contains("eval(")
+        || text.contains("unsafe ")
+        || text.contains("unsafe{")
+        || text.contains("subprocess")
+        || text.contains("child_process")
+        || text.contains("os.system(")
+        || text.contains("unwrap(")
 }
 
 fn scan_risks(path: str, text: str, mut findings: Vec<RiskFinding>) -> u64 {
+    if !has_any_risk(text) {
+        return 0u64
+    }
     let count: u64 = 0u64
     let lines = text.lines()
     for i in 0..lines.len() {

@@ -63,10 +63,12 @@ pub fn sha256_hex(data: [u8]) -> str {
     let h7: u32 = 0x5be0cd19u32
 
     let bit_len = wrap_mul_u64(data.len(), 8u64)
-    let padded = std.bytes.Bytes.with_capacity(data.len() + 72u64)
+    let rem = (data.len() + 1u64) % 64u64
+    let pad_zeros = if rem <= 56u64 { 56u64 - rem } else { 120u64 - rem }
+    let padded = std.bytes.Bytes.with_capacity(data.len() + 1u64 + pad_zeros + 8u64)
     padded.push_bytes(data)
     padded.push_byte(0x80u8)
-    while padded.len() % 64u64 != 56u64 {
+    for _ in 0..pad_zeros {
         padded.push_byte(0u8)
     }
     padded.push_u64_be(bit_len)

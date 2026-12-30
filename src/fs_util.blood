@@ -110,17 +110,13 @@ pub fn file_name(p: str) -> str {
 }
 
 pub fn safe_unit_name(raw: str) -> str {
-    let out = std.bytes.Bytes.with_capacity(raw.len())
-    let b = std.bytes.of_str(raw)
-    let v = b.view_of()
-    for i in 0..v.len() {
-        let ch = v[i]
-        let is_lower = ch >= 97u8 && ch <= 122u8
-        let is_upper = ch >= 65u8 && ch <= 90u8
-        let is_digit = ch >= 48u8 && ch <= 57u8
-        if is_lower || is_digit || ch == 95u8 {
+    let len = raw.len()
+    let out = std.bytes.Bytes.with_capacity(len)
+    for i in 0..len {
+        let ch = raw.byte(i)
+        if (ch >= 97u8 && ch <= 122u8) || (ch >= 48u8 && ch <= 57u8) || ch == 95u8 {
             out.push_byte(ch)
-        } else if is_upper {
+        } else if ch >= 65u8 && ch <= 90u8 {
             out.push_byte(ch + 32u8)
         } else if ch == 45u8 || ch == 47u8 || ch == 46u8 || ch == 32u8 {
             out.push_byte(95u8)
@@ -165,18 +161,17 @@ pub fn collect_files(root: str, limit: u64) -> Vec<str> needs { std.sys.Fs } {
 }
 
 pub fn count_lines(text: str) -> u64 {
-    if text.is_empty() {
+    let len = text.len()
+    if len == 0u64 {
         return 0u64
     }
     let n: u64 = 1u64
-    let b = std.bytes.of_str(text)
-    let v = b.view_of()
-    for i in 0..v.len() {
-        if v[i] == 10u8 {
+    for i in 0..len {
+        if text.byte(i) == 10u8 {
             n = n + 1u64
         }
     }
-    if v[v.len() - 1u64] == 10u8 && n > 0u64 {
+    if text.byte(len - 1u64) == 10u8 && n > 0u64 {
         n - 1u64
     } else {
         n
