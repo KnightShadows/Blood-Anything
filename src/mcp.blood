@@ -1,0 +1,63 @@
+namespace bloodport.mcp
+
+fn respond(id_raw: str, result_json: str) needs { std.sys.Stdio } {
+    let line = "{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"result\":$result_json}\n"
+    let b = std.bytes.of_str(line)
+    std.sys.Stdio.write_out(b.view_of()) ?? ()
+}
+
+fn tools_list_json() -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"tools\":[")
+    b.push_str("{\"name\":\"blood_languages\",\"description\":\"List supported source languages\"},")
+    b.push_str("{\"name\":\"blood_doctor\",\"description\":\"Check blood compiler and local toolchains\"},")
+    b.push_str("{\"name\":\"blood_analyze\",\"description\":\"Analyze a repository and rank migration candidates\"},")
+    b.push_str("{\"name\":\"blood_bridge\",\"description\":\"Scaffold a Blood unit package\"},")
+    b.push_str("{\"name\":\"blood_record\",\"description\":\"Record baseline cases for a unit\"},")
+    b.push_str("{\"name\":\"blood_build\",\"description\":\"Compile a Blood unit with blood build\"},")
+    b.push_str("{\"name\":\"blood_diff\",\"description\":\"Verify a Blood unit against recorded cases\"},")
+    b.push_str("{\"name\":\"blood_gate\",\"description\":\"Run definition-of-done gate checks\"},")
+    b.push_str("{\"name\":\"blood_map\",\"description\":\"List scaffolded Blood units\"},")
+    b.push_str("{\"name\":\"blood_report\",\"description\":\"Generate REPORT.md for a unit\"}")
+    b.push_str("]}")
+    b.to_str() ?? "{}"
+}
+
+pub fn run_mcp_stdio() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let buf = std.bytes.Bytes.new()
+    while true {
+        let n = std.sys.Stdio.read_in(mut buf) ?? 0u64
+        if n == 0u64 {
+            break
+        }
+    }
+    let text = buf.to_str() ?? ""
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() {
+            continue
+        }
+        if trimmed.contains("\"method\":\"initialize\"") {
+            respond("1", "{\"protocolVersion\":\"2024-11-05\",\"serverInfo\":{\"name\":\"bloodport\",\"version\":\"${bloodport.cli.VERSION}\"},\"capabilities\":{\"tools\":{}}}")
+        } else if trimmed.contains("\"method\":\"tools/list\"") {
+            respond("2", tools_list_json())
+        } else if trimmed.contains("\"method\":\"ping\"") {
+            respond("3", "{}")
+        } else if trimmed.contains("\"name\":\"blood_languages\"") {
+            let txt = bloodport.json_util.quote(bloodport.lang.list_human())
+            respond("4", "{\"content\":[{\"type\":\"text\",\"text\":$txt}]}")
+        } else if trimmed.contains("\"name\":\"blood_doctor\"") {
+            let opts = bloodport.cli.Options {}
+            let txt = bloodport.json_util.quote(bloodport.workflow.cmd_doctor(opts))
+            respond("4", "{\"content\":[{\"type\":\"text\",\"text\":$txt}]}")
+        } else if trimmed.contains("\"name\":\"blood_analyze\"") {
+            let opts = bloodport.cli.Options {}
+            let txt = bloodport.json_util.quote(bloodport.workflow.cmd_analyze(opts, "."))
+            respond("4", "{\"content\":[{\"type\":\"text\",\"text\":$txt}]}")
+        } else if trimmed.contains("\"name\":\"blood_map\"") {
+            let opts = bloodport.cli.Options {}
+            let txt = bloodport.json_util.quote(bloodport.workflow.cmd_map(opts))
+            respond("4", "{\"content\":[{\"type\":\"text\",\"text\":$txt}]}")
+        }
+    }
+}

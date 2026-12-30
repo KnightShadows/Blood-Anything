@@ -1,0 +1,8 @@
+/.blood-store/
+/blood-demo/
+/target/
+*.exe
+*.o
+*.pdb
+*.obj
+*.wasm

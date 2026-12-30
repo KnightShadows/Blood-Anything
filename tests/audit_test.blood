@@ -1,0 +1,27 @@
+namespace bloodport.tests.audit_test
+
+test "append_event load_events and format_log" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let path = bloodport.audit.audit_log_path("proj")
+        assert path.contains("blood") && path.contains("audit.jsonl")
+
+        let empty_msg = bloodport.audit.format_log("proj", false)
+        assert empty_msg.contains("No audit events")
+
+        bloodport.audit.append_event("proj", "bridge", .Some("parser"), "ok", "scaffolded")?
+        bloodport.audit.append_event("proj", "analyze", .None, "ok", "files=3")?
+
+        let events = bloodport.audit.load_events("proj")
+        assert events.len() == 2u64
+        assert events[0].action == "bridge"
+        assert events[0].status == "ok"
+        assert events[1].action == "analyze"
+        assert events[1].unit is .None
+
+        let human = bloodport.audit.format_log("proj", false)
+        assert human.contains("bridge") && human.contains("parser") && human.contains("analyze")
+
+        let json = bloodport.audit.format_log("proj", true)
+        assert json.starts_with("[") && json.contains("\"bridge\"")
+    }
+}

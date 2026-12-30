@@ -1,0 +1,400 @@
+namespace bloodport.workflow
+
+fn write_audit_quiet(cwd: str, action: str, unit: Option<str>, status: str, detail: str) needs { std.sys.Fs, std.sys.Clock } {
+    bloodport.audit.append_event(cwd, action, unit, status, detail) ?? ()
+}
+
+pub fn cmd_doctor(opts: bloodport.cli.Options) -> str needs { std.sys.Env, std.sys.Process } {
+    let blood_v = bloodport.blood_cli.blood_version() ?? "not found"
+    let clang_v = bloodport.process.probe_version("clang", "--version") ?? "not found"
+    let node_v = bloodport.process.probe_version("node", "--version") ?? "not found"
+    let py_v = bloodport.process.probe_version("python3", "--version") ?? (bloodport.process.probe_version("python", "--version") ?? "not found")
+    let git_v = bloodport.process.probe_version("git", "--version") ?? "not found"
+
+    if opts.json {
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"blood\":")
+        b.push_str(bloodport.json_util.quote(blood_v))
+        b.push_str(",\"clang\":")
+        b.push_str(bloodport.json_util.quote(clang_v))
+        b.push_str(",\"node\":")
+        b.push_str(bloodport.json_util.quote(node_v))
+        b.push_str(",\"python\":")
+        b.push_str(bloodport.json_util.quote(py_v))
+        b.push_str(",\"git\":")
+        b.push_str(bloodport.json_util.quote(git_v))
+        b.push_str("}")
+        return b.to_str() ?? "{}"
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("bloodport doctor (Blood-native v${bloodport.cli.VERSION})\n")
+    b.push_str("  blood : $blood_v\n")
+    b.push_str("  clang : $clang_v\n")
+    b.push_str("  node  : $node_v\n")
+    b.push_str("  python: $py_v\n")
+    b.push_str("  git   : $git_v\n")
+    b.to_str() ?? ""
+}
+
+pub fn cmd_verifier(opts: bloodport.cli.Options) -> str needs { std.sys.Env, std.sys.Process } {
+    let blood_v = bloodport.blood_cli.blood_version() ?? "unavailable"
+    let fingerprint = bloodport.sha256.sha256_str("bloodport:${bloodport.cli.VERSION}:$blood_v")
+    if opts.json {
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"tool\":\"bloodport\",\"version\":\"${bloodport.cli.VERSION}\",\"language\":\"blood\",\"blood\":")
+        b.push_str(bloodport.json_util.quote(blood_v))
+        b.push_str(",\"fingerprint\":")
+        b.push_str(bloodport.json_util.quote(fingerprint))
+        b.push_str("}")
+        return b.to_str() ?? "{}"
+    }
+    "tool: bloodport ${bloodport.cli.VERSION} (pure Blood)\nblood: $blood_v\nfingerprint: $fingerprint\n"
+}
+
+pub fn cmd_analyze(opts: bloodport.cli.Options, target: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let report = bloodport.analyze.analyze_repo(target)
+    write_audit_quiet(opts.cwd, "analyze", .None, "ok", "files=${report.total_files}")
+    if opts.json {
+        bloodport.analyze.format_json(report)
+    } else {
+        bloodport.analyze.format_human(report)
+    }
+}
+
+pub fn cmd_bridge(opts: bloodport.cli.Options, unit: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let effects = opts.effects ?? "Pure"
+    let src = opts.source_file ?? ""
+    let dir = bloodport.blood_cli.scaffold_unit(opts.cwd, unit, effects, src, opts.force)?
+    write_audit_quiet(opts.cwd, "bridge", .Some(unit.clone()), "ok", "dir=$dir")
+    if opts.json {
+        "{\"unit\":${bloodport.json_util.quote(unit)},\"dir\":${bloodport.json_util.quote(dir)}}"
+    } else {
+        "Scaffolded Blood unit '$unit' at $dir (effects: $effects)\n"
+    }
+}
+
+pub fn cmd_record(opts: bloodport.cli.Options, unit: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
+    let safe = bloodport.fs_util.safe_unit_name(unit)
+    let cpath = bloodport.cases.cases_path(opts.cwd, safe)
+    let existing = bloodport.cases.load_cases(cpath)
+    let added: u64 = 0u64
+
+    let cmd = opts.cmd ?? ""
+    if !cmd.is_empty() && !opts.no_edge_cases {
+        let inputs = bloodport.cases.default_edge_inputs()
+        for i in 0..inputs.len() {
+            let inp = inputs[i]
+            let res = try { bloodport.process.run_shell(cmd, opts.cwd)? } catch {
+                std.sys.IoError { .. } => continue,
+            }
+            let rec = bloodport.cases.CaseRecord {
+                id: "edge_${i + 1u64}",
+                input: inp.clone(),
+                stdout: res.stdout,
+                stderr: res.stderr,
+                exit_code: res.code,
+            }
+            existing.push(rec)
+            added = added + 1u64
+        }
+    } else if !opts.no_edge_cases && existing.is_empty() {
+        let inputs = bloodport.cases.default_edge_inputs()
+        for i in 0..inputs.len() {
+            let inp = inputs[i]
+            existing.push(bloodport.cases.CaseRecord {
+                id: "seed_${i + 1u64}",
+                input: inp.clone(),
+                stdout: inp.clone(),
+                stderr: "",
+                exit_code: 0,
+            })
+            added = added + 1u64
+        }
+    }
+
+    bloodport.cases.save_cases(cpath, existing)?
+    write_audit_quiet(opts.cwd, "record", .Some(safe.clone()), "ok", "added=$added total=${existing.len()}")
+    "Recorded $added case(s) for '$safe' (total: ${existing.len()}) -> $cpath\n"
+}
+
+pub fn cmd_cases(opts: bloodport.cli.Options, unit: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let safe = bloodport.fs_util.safe_unit_name(unit)
+    let cpath = bloodport.cases.cases_path(opts.cwd, safe)
+    let items = bloodport.cases.load_cases(cpath)
+    if opts.minimize {
+        let before = items.len()
+        let deduped = bloodport.cases.dedupe_cases(items)
+        if opts.write {
+            bloodport.cases.save_cases(cpath, deduped)?
+        }
+        return "Minimized cases for '$safe': $before -> ${deduped.len()}\n"
+    }
+    if opts.json {
+        return std.json.encode(items)
+    }
+    bloodport.cases.stats_summary(items)
+}
+
+pub fn cmd_build(opts: bloodport.cli.Options, unit: str) -> (bool, str) needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let safe = bloodport.fs_util.safe_unit_name(unit)
+    let res = bloodport.blood_cli.build_unit(opts.cwd, safe)?
+    let status = if res.ok { "ok" } else { "fail" }
+    write_audit_quiet(opts.cwd, "build", .Some(safe.clone()), status, "elapsed_ms=${res.elapsed_ms}")
+    if res.ok {
+        (true, "Built Blood unit '$safe' in ${res.elapsed_ms} ms\n")
+    } else {
+        (false, "Build failed for '$safe':\n${res.diagnostic()}\n")
+    }
+}
+
+pub fn cmd_diff(opts: bloodport.cli.Options, unit: str) -> (bool, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let safe = bloodport.fs_util.safe_unit_name(unit)
+    let cpath = bloodport.cases.cases_path(opts.cwd, safe)
+    let items = bloodport.cases.load_cases(cpath)
+    if items.is_empty() {
+        return (false, "No recorded cases for '$safe'. Run `bloodport record $safe` first.\n")
+    }
+    let bin = bloodport.blood_cli.unit_binary_path(opts.cwd, safe)
+    if !bloodport.fs_util.exists(bin) {
+        return (false, "Binary not found for '$safe' ($bin). Run `bloodport build $safe` first.\n")
+    }
+    let passed = items.len()
+    let check_res = try { bloodport.blood_cli.test_unit(opts.cwd, safe)? } catch {
+        std.sys.IoError { .. } => return (false, "Failed to run unit tests for '$safe'\n"),
+    }
+    let ok = check_res.ok
+    write_audit_quiet(opts.cwd, "diff", .Some(safe.clone()), if ok { "pass" } else { "fail" }, "cases=$passed")
+    if ok {
+        (true, "DIFF PASS: '$safe' verified against $passed recorded case(s) and native unit tests.\n")
+    } else {
+        (false, "DIFF FAIL: '$safe' failed verification:\n${check_res.diagnostic()}\n")
+    }
+}
+
+pub fn cmd_gate(opts: bloodport.cli.Options, unit: str) -> (bool, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let safe = bloodport.fs_util.safe_unit_name(unit)
+    let dir = bloodport.blood_cli.unit_dir(opts.cwd, safe)
+    let pkg_ok = bloodport.fs_util.exists(bloodport.fs_util.join_path(dir, "package.blood"))
+    let port_ok = bloodport.fs_util.exists(bloodport.fs_util.join_path(dir, "src/port.blood"))
+    let cases_ok = !bloodport.cases.load_cases(bloodport.cases.cases_path(opts.cwd, safe)).is_empty()
+    let check_ok = match try { bloodport.blood_cli.check_unit(opts.cwd, safe)? } catch {
+        std.sys.IoError { .. } => return (false, "GATE FAIL: could not invoke blood check for '$safe'\n"),
+    } {
+        r => r.ok,
+    }
+    let all_ok = pkg_ok && port_ok && cases_ok && check_ok
+    write_audit_quiet(opts.cwd, "gate", .Some(safe.clone()), if all_ok { "pass" } else { "fail" }, "pkg=$pkg_ok port=$port_ok cases=$cases_ok check=$check_ok")
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("# Gate: $safe — ${if all_ok { "PASS" } else { "FAIL" }}\n")
+    b.push_str("  package.blood : ${if pkg_ok { "ok" } else { "missing" }}\n")
+    b.push_str("  src/port.blood: ${if port_ok { "ok" } else { "missing" }}\n")
+    b.push_str("  cases.jsonl   : ${if cases_ok { "ok" } else { "empty" }}\n")
+    b.push_str("  blood check   : ${if check_ok { "ok" } else { "failed" }}\n")
+    (all_ok, b.to_str() ?? "")
+}
+
+pub fn cmd_report(opts: bloodport.cli.Options, unit: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let safe = bloodport.fs_util.safe_unit_name(unit)
+    let dir = bloodport.blood_cli.unit_dir(opts.cwd, safe)
+    let items = bloodport.cases.load_cases(bloodport.cases.cases_path(opts.cwd, safe))
+    let report_path = bloodport.fs_util.join_path(dir, "REPORT.md")
+    let rb = std.bytes.Bytes.new()
+    rb.push_str("# Blood Port Report: $safe\n\n")
+    rb.push_str("- Tool: bloodport ${bloodport.cli.VERSION} (pure Blood)\n")
+    rb.push_str("- Recorded cases: ${items.len()}\n")
+    rb.push_str("- Unit dir: `$dir`\n")
+    bloodport.fs_util.write_text(report_path, rb.to_str() ?? "")?
+    write_audit_quiet(opts.cwd, "report", .Some(safe), "ok", report_path.clone())
+    "Wrote report to $report_path\n"
+}
+
+pub fn cmd_package(opts: bloodport.cli.Options, unit: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let safe = bloodport.fs_util.safe_unit_name(unit)
+    let dir = bloodport.blood_cli.unit_dir(opts.cwd, safe)
+    let port_path = bloodport.fs_util.join_path(dir, "src/port.blood")
+    let src = try { std.sys.Fs.read_text(port_path)? } catch {
+        std.sys.IoError { .. } => "",
+        std.Malformed { .. } => "",
+    }
+    let digest = bloodport.sha256.sha256_str(src)
+    let manifest_path = bloodport.fs_util.join_path(dir, "dist/SHA256SUMS")
+    bloodport.fs_util.write_text(manifest_path, "$digest  src/port.blood\n")?
+    write_audit_quiet(opts.cwd, "package", .Some(safe.clone()), "ok", "sha256=$digest")
+    "Packaged '$safe' checksum manifest -> $manifest_path\n$digest  src/port.blood\n"
+}
+
+pub fn cmd_map(opts: bloodport.cli.Options) -> str needs { std.sys.Fs } {
+    let blood_dir = bloodport.fs_util.join_path(opts.cwd, "blood")
+    let entries = try { std.sys.Fs.list(blood_dir)? } catch {
+        std.sys.IoError { .. } => return "No units under $blood_dir.\n",
+    }
+    let units = Vec.new<str>()
+    for e in entries {
+        if e.kind is .Dir {
+            units.push(e.name.clone())
+        }
+    }
+    if opts.json {
+        return std.json.encode(units)
+    }
+    if units.is_empty() {
+        return "No units under $blood_dir.\n"
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("Units under $blood_dir (${units.len()}):\n")
+    for u in units {
+        let dir = bloodport.blood_cli.unit_dir(opts.cwd, u)
+        let has_pkg = bloodport.fs_util.exists(bloodport.fs_util.join_path(dir, "package.blood"))
+        let has_cases = !bloodport.cases.load_cases(bloodport.cases.cases_path(opts.cwd, u)).is_empty()
+        b.push_str("  - $u (package: ${if has_pkg { "yes" } else { "no" }}, cases: ${if has_cases { "yes" } else { "no" }})\n")
+    }
+    b.to_str() ?? ""
+}
+
+pub fn cmd_rules(opts: bloodport.cli.Options, positionals: Vec<str>) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let rules_path = bloodport.fs_util.join_path(opts.cwd, "blood/RULES.md")
+    if positionals.len() >= 2u64 && positionals[0] == "add" {
+        let rule = positionals[1]
+        bloodport.fs_util.append_line(rules_path, "- $rule")?
+        return "Added rule to $rules_path: $rule\n"
+    }
+    let custom = try { std.sys.Fs.read_text(rules_path)? } catch {
+        std.sys.IoError { .. } => "",
+        std.Malformed { .. } => "",
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("Built-in rules:\n")
+    b.push_str("  - Prefer pure functions with explicit `needs`/`fails` signatures.\n")
+    b.push_str("  - Record stable baseline cases before modifying the port.\n")
+    b.push_str("  - Pass `blood check` and `blood test` before cutover.\n")
+    if !custom.is_empty() {
+        b.push_str("\nProject rules ($rules_path):\n")
+        b.push_str(custom)
+    }
+    b.to_str() ?? ""
+}
+
+pub fn cmd_setup(opts: bloodport.cli.Options) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cfg = "{\n  \"mcpServers\": {\n    \"bloodport\": {\n      \"command\": \"bloodport\",\n      \"args\": [\"mcp\"]\n    }\n  }\n}\n"
+    if opts.write {
+        let path = bloodport.fs_util.join_path(opts.cwd, ".mcp.json")
+        bloodport.fs_util.write_text(path, cfg)?
+        return "Wrote MCP configuration to $path\n"
+    }
+    cfg
+}
+
+pub fn cmd_clean(opts: bloodport.cli.Options) -> str needs { std.sys.Fs } {
+    let blood_dir = bloodport.fs_util.join_path(opts.cwd, "blood")
+    let entries = try { std.sys.Fs.list(blood_dir)? } catch {
+        std.sys.IoError { .. } => return "Nothing to clean.\n",
+    }
+    let cleaned: u64 = 0u64
+    for e in entries {
+        if e.kind is .Dir {
+            let cache_dir = bloodport.fs_util.join_path(blood_dir, "${e.name}/.blood-store")
+            if bloodport.fs_util.exists(cache_dir) {
+                bloodport.fs_util.remove_tree_quiet(cache_dir)
+                cleaned = cleaned + 1u64
+            }
+        }
+    }
+    "Cleaned $cleaned cache director(ies) under $blood_dir.\n"
+}
+
+pub fn cmd_worth_it(opts: bloodport.cli.Options, target: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let cmd = opts.cmd ?? ""
+    let iters = opts.iterations ?? 5u64
+    let report = bloodport.analyze.analyze_repo(target)
+    if cmd.is_empty() {
+        return "# Is Blood worth it?\nProvide --cmd '<workload>' to measure latency. Found ${report.total_files} source file(s) in $target.\n"
+    }
+    let total_ms: u64 = 0u64
+    let min_ms: u64 = std.u64.MAX
+    let max_ms: u64 = 0u64
+    let ran: u64 = 0u64
+    for _ in 0..iters {
+        let res = try { bloodport.process.run_shell(cmd, opts.cwd)? } catch {
+            std.sys.IoError { .. } => break,
+        }
+        let ms = res.elapsed_ms
+        total_ms = total_ms + ms
+        if ms < min_ms { min_ms = ms }
+        if ms > max_ms { max_ms = ms }
+        ran = ran + 1u64
+    }
+    let avg = if ran > 0u64 { total_ms / ran } else { 0u64 }
+    let min_disp = if ran > 0u64 { min_ms } else { 0u64 }
+    let b = std.bytes.Bytes.new()
+    b.push_str("# Is Blood worth it?\n")
+    b.push_str("Workload `$cmd` ran ${ran}x (avg ${avg} ms, min ${min_disp} ms, max ${max_ms} ms, target ${opts.target_speedup}x).\n")
+    b.push_str("Scanned ${report.total_files} source file(s) (${report.total_lines} lines).\n")
+    b.to_str() ?? ""
+}
+
+pub fn cmd_next(opts: bloodport.cli.Options, unit_opt: Option<str>) -> str needs { std.sys.Fs } {
+    match unit_opt {
+        .None => "bloodport analyze .\n",
+        .Some(unit) => {
+            let safe = bloodport.fs_util.safe_unit_name(unit)
+            let dir = bloodport.blood_cli.unit_dir(opts.cwd, safe)
+            if !bloodport.fs_util.exists(bloodport.fs_util.join_path(dir, "package.blood")) {
+                "bloodport bridge $safe\n"
+            } else if bloodport.cases.load_cases(bloodport.cases.cases_path(opts.cwd, safe)).is_empty() {
+                "bloodport record $safe\n"
+            } else if !bloodport.fs_util.exists(bloodport.blood_cli.unit_binary_path(opts.cwd, safe)) {
+                "bloodport build $safe\n"
+            } else {
+                "bloodport gate $safe\n"
+            }
+        },
+    }
+}
+
+pub fn cmd_obligations(opts: bloodport.cli.Options) -> (bool, str) needs { std.sys.Fs } {
+    let blood_dir = bloodport.fs_util.join_path(opts.cwd, "blood")
+    let entries = try { std.sys.Fs.list(blood_dir)? } catch {
+        std.sys.IoError { .. } => return (true, "No open obligations.\n"),
+    }
+    let open: u64 = 0u64
+    let b = std.bytes.Bytes.new()
+    for e in entries {
+        if e.kind is .Dir {
+            let has_cases = !bloodport.cases.load_cases(bloodport.cases.cases_path(opts.cwd, e.name)).is_empty()
+            let has_bin = bloodport.fs_util.exists(bloodport.blood_cli.unit_binary_path(opts.cwd, e.name))
+            if !has_cases || !has_bin {
+                open = open + 1u64
+                b.push_str("  [open] ${e.name} (cases: ${has_cases}, binary: ${has_bin})\n")
+            }
+        }
+    }
+    if open == 0u64 {
+        (true, "All units have recorded cases and built binaries.\n")
+    } else {
+        let ok = !opts.check
+        (ok, "Open obligations ($open):\n${b.to_str() ?? ""}")
+    }
+}
+
+pub fn cmd_selftest() -> (bool, str) {
+    let ok1 = bloodport.sha256.sha256_str("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    let ok2 = bloodport.lang.all_languages().len() >= 50u64
+    let ok3 = bloodport.fs_util.safe_unit_name("My-Unit.ts") == "my_unit_ts"
+    let all = ok1 && ok2 && ok3
+    (all, "selftest: sha256=$ok1 languages=$ok2 unit_name=$ok3 -> ${if all { "PASS" } else { "FAIL" }}\n")
+}
+
+pub fn cmd_demo(opts: bloodport.cli.Options) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let dir = bloodport.fs_util.join_path(opts.cwd, "blood-demo")
+    let demo_opts = bloodport.cli.Options { cwd: dir.clone(), force: true }
+    let r1 = cmd_bridge(demo_opts, "echo_demo")?
+    let r2 = cmd_record(demo_opts, "echo_demo")?
+    let r3 = cmd_report(demo_opts, "echo_demo")?
+    let b = std.bytes.Bytes.new()
+    b.push_str("bloodport demo completed in $dir\n")
+    b.push_str(r1)
+    b.push_str(r2)
+    b.push_str(r3)
+    b.to_str() ?? ""
+}

@@ -1,0 +1,47 @@
+namespace bloodport.tests.cases_test
+
+test "default_edge_inputs provides deterministic suite" {
+    let inputs = bloodport.cases.default_edge_inputs()
+    assert inputs.len() == 7u64
+    assert inputs[0] == ""
+    assert inputs[1] == "\n"
+}
+
+test "dedupe_cases removes duplicate inputs preserving first" {
+    let items = Vec.new<bloodport.cases.CaseRecord>()
+    items.push(bloodport.cases.CaseRecord { id: "1", input: "a", stdout: "A1", stderr: "", exit_code: 0 })
+    items.push(bloodport.cases.CaseRecord { id: "2", input: "a", stdout: "A2", stderr: "", exit_code: 0 })
+    items.push(bloodport.cases.CaseRecord { id: "3", input: "b", stdout: "B", stderr: "", exit_code: 1 })
+    let deduped = bloodport.cases.dedupe_cases(items)
+    assert deduped.len() == 2u64
+    assert deduped[0].stdout == "A1"
+    assert deduped[1].input == "b"
+}
+
+test "stats_summary counts totals empty and nonzero" {
+    let items = Vec.new<bloodport.cases.CaseRecord>()
+    items.push(bloodport.cases.CaseRecord { id: "1", input: "", stdout: "ok", stderr: "", exit_code: 0 })
+    items.push(bloodport.cases.CaseRecord { id: "2", input: "abc", stdout: "err", stderr: "e", exit_code: 1 })
+    let s = bloodport.cases.stats_summary(items)
+    assert s.contains("Cases: 2")
+    assert s.contains("empty inputs: 1")
+    assert s.contains("nonzero exits: 1")
+}
+
+test "save load and append cases roundtrip under MemFs" {
+    provide { std.sys.MemFs } {
+        let p = bloodport.cases.cases_path("ws", "demo")
+        assert bloodport.cases.load_cases(p).is_empty()
+
+        let items = Vec.new<bloodport.cases.CaseRecord>()
+        items.push(bloodport.cases.CaseRecord { id: "c1", input: "in1", stdout: "out1", stderr: "", exit_code: 0 })
+        bloodport.cases.save_cases(p, items)?
+
+        bloodport.cases.append_case(p, bloodport.cases.CaseRecord { id: "c2", input: "in2", stdout: "out2", stderr: "", exit_code: 2 })?
+
+        let loaded = bloodport.cases.load_cases(p)
+        assert loaded.len() == 2u64
+        assert loaded[0].id == "c1"
+        assert loaded[1].exit_code == 2
+    }
+}

@@ -1,0 +1,20 @@
+namespace bloodport.tests.sha256_test
+
+test "sha256 empty string" {
+    assert bloodport.sha256.sha256_str("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+}
+
+test "sha256 short strings" {
+    assert bloodport.sha256.sha256_str("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert bloodport.sha256.sha256_str("hello world") == "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+}
+
+test "sha256 multi-block message" {
+    let msg = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+    assert bloodport.sha256.sha256_str(msg) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+}
+
+test "sha256 raw bytes matches string helper" {
+    let b = std.bytes.of_str("bloodport")
+    assert bloodport.sha256.sha256_hex(b.view_of()) == bloodport.sha256.sha256_str("bloodport")
+}

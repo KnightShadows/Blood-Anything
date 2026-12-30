@@ -1,0 +1,79 @@
+namespace bloodport.tests.cli_test
+
+test "help_text mentions bloodport and core commands" {
+    let h = bloodport.cli.help_text()
+    assert h.contains("bloodport")
+    assert h.contains("analyze")
+    assert h.contains("bridge")
+    assert h.contains("record")
+    assert h.contains("gate")
+    assert h.contains("mcp")
+}
+
+test "parse_args defaults to help when empty" {
+    let args = Vec.new<str>()
+    let p = bloodport.cli.parse_args(args)?
+    assert p.command == "help"
+    assert p.positionals.is_empty()
+}
+
+test "parse_args handles -h and -V" {
+    let h_args = Vec.new<str>()
+    h_args.push("-h")
+    assert (bloodport.cli.parse_args(h_args)?).command == "help"
+
+    let v_args = Vec.new<str>()
+    v_args.push("-V")
+    assert (bloodport.cli.parse_args(v_args)?).command == "version"
+}
+
+test "parse_args parses flags inline values and positionals" {
+    let args = Vec.new<str>()
+    args.push("fuzz")
+    args.push("parser")
+    args.push("--json")
+    args.push("--keep")
+    args.push("--cwd=my_app")
+    args.push("--iterations")
+    args.push("25")
+    args.push("--seed")
+    args.push("99")
+    args.push("--effects")
+    args.push("Pure,Fs")
+    let p = bloodport.cli.parse_args(args)?
+    assert p.command == "fuzz"
+    assert p.positionals.len() == 1u64
+    assert p.positionals[0] == "parser"
+    assert p.options.json
+    assert p.options.keep
+    assert p.options.cwd == "my_app"
+    assert p.options.iterations is .Some(25u64)
+    assert p.options.seed is .Some(99u64)
+    assert p.options.effects is .Some(_)
+}
+
+test "parse_args rejects unknown flag" {
+    let args = Vec.new<str>()
+    args.push("analyze")
+    args.push("--nope")
+    let failed = try {
+        let _ = bloodport.cli.parse_args(args)?
+        false
+    } catch {
+        bloodport.cli.CliError { message } => message.contains("unknown flag"),
+    }
+    assert failed
+}
+
+test "parse_args rejects missing flag value" {
+    let args = Vec.new<str>()
+    args.push("analyze")
+    args.push("--cwd")
+    let failed = try {
+        let _ = bloodport.cli.parse_args(args)?
+        false
+    } catch {
+        bloodport.cli.CliError { message } => message.contains("missing value"),
+    }
+    assert failed
+}

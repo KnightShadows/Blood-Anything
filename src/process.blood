@@ -1,0 +1,101 @@
+namespace bloodport.process
+
+pub struct Captured {
+    pub code: i32,
+    pub ok: bool,
+    pub stdout: str,
+    pub stderr: str,
+    pub timed_out: bool,
+    pub elapsed_ms: u64,
+}
+
+pub fn Captured.diagnostic(c: Captured) -> str {
+    let out = c.stdout.trim()
+    let err = c.stderr.trim()
+    if !err.is_empty() && !out.is_empty() {
+        "$out\n$err"
+    } else if !err.is_empty() {
+        err.clone()
+    } else if !out.is_empty() {
+        out.clone()
+    } else {
+        "process exited with status ${c.code}"
+    }
+}
+
+pub fn run_program(program: str, args: Vec<str>, cwd: str) -> Captured needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    if !cwd.is_empty() && cwd != "." {
+        std.sys.in_dir(mut cmd, cwd)
+    }
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    let out = std.sys.Process.run_status(cmd)?
+    let code: i32 = match out.status {
+        .Code { code: c } => c.to_i32(),
+        .Signal { number: n } => 0 - n.to_i32(),
+        .Unknown => -1,
+    }
+    Captured {
+        code: code,
+        ok: code == 0 && !out.timed_out,
+        stdout: out.stdout,
+        stderr: out.stderr,
+        timed_out: out.timed_out,
+        elapsed_ms: out.elapsed_ms,
+    }
+}
+
+pub fn run_shell(command_line: str, cwd: str) -> Captured needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let comspec = std.sys.Env.var("COMSPEC") ?? ""
+    let cmd = if !comspec.is_empty() {
+        std.sys.Command.win_shell(comspec, command_line)
+    } else {
+        let c = std.sys.command("sh")
+        std.sys.arg(mut c, "-c")
+        std.sys.arg(mut c, command_line)
+        c
+    }
+    if !cwd.is_empty() && cwd != "." {
+        std.sys.in_dir(mut cmd, cwd)
+    }
+    let out = std.sys.Process.run_status(cmd)?
+    let code: i32 = match out.status {
+        .Code { code: c } => c.to_i32(),
+        .Signal { number: n } => 0 - n.to_i32(),
+        .Unknown => -1,
+    }
+    Captured {
+        code: code,
+        ok: code == 0 && !out.timed_out,
+        stdout: out.stdout,
+        stderr: out.stderr,
+        timed_out: out.timed_out,
+        elapsed_ms: out.elapsed_ms,
+    }
+}
+
+pub fn first_line(s: str) -> str {
+    let lines = s.lines()
+    if lines.is_empty() { "" } else { lines[0].trim().clone() }
+}
+
+pub fn probe_version(program: str, flag: str) -> Option<str> needs { std.sys.Process } {
+    let args = Vec.new<str>()
+    args.push(flag.clone())
+    let res = try { run_program(program, args, ".")? } catch {
+        std.sys.IoError { .. } => return .None,
+    }
+    if res.ok {
+        let line = first_line(res.stdout)
+        if line.is_empty() {
+            .Some(first_line(res.stderr))
+        } else {
+            .Some(line)
+        }
+    } else {
+        let line = first_line(res.stderr)
+        if line.is_empty() { .None } else { .Some(line) }
+    }
+}

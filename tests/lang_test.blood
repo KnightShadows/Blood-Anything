@@ -1,0 +1,33 @@
+namespace bloodport.tests.lang_test
+
+test "all_languages registers 57 languages" {
+    let langs = bloodport.lang.all_languages()
+    assert langs.len() == 57u64
+}
+
+test "detect_by_ext maps common extensions" {
+    let py = bloodport.lang.detect_by_ext("py")
+    assert py is .Some(_)
+    let ts = bloodport.lang.detect_by_ext("tsx")
+    assert ts is .Some(_)
+    let rs = bloodport.lang.detect_by_ext("rs")
+    assert rs is .Some(_)
+    let bl = bloodport.lang.detect_by_ext("blood")
+    assert bl is .Some(_)
+    let cpp = bloodport.lang.detect_by_ext("hpp")
+    assert cpp is .Some(_)
+    assert bloodport.lang.detect_by_ext("") is .None
+    assert bloodport.lang.detect_by_ext("unknown_ext_xyz") is .None
+}
+
+test "list_human and list_json include core entries" {
+    let human = bloodport.lang.list_human()
+    assert human.contains("Supported languages (57)")
+    assert human.contains("Python")
+    assert human.contains("Blood")
+
+    let json = bloodport.lang.list_json()
+    assert json.starts_with("[")
+    assert json.contains("\"python\"")
+    assert json.contains("\"blood\"")
+}

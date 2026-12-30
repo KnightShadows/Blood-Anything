@@ -1,0 +1,39 @@
+namespace bloodport.tests.blood_cli_test
+
+test "unit_dir and unit_binary_path format correctly" {
+    let dir = bloodport.blood_cli.unit_dir("ws", "parser")
+    let bin = bloodport.blood_cli.unit_binary_path("ws", "parser")
+    assert dir.contains("blood") && dir.contains("parser")
+    assert bin.contains("parser.exe")
+}
+
+test "scaffold_unit creates package port and metadata under MemFs" {
+    provide { std.sys.MemFs } {
+        let dir = bloodport.blood_cli.scaffold_unit("ws", "My-Calc", "Pure", "src/calc.py", false)?
+        assert dir.contains("my_calc")
+
+        let pkg = bloodport.fs_util.read_text(bloodport.fs_util.join_path(dir, "package.blood"))?
+        assert pkg.contains("name: \"my_calc\"")
+        assert pkg.contains("entry: \"my_calc.main\"")
+
+        let port = bloodport.fs_util.read_text(bloodport.fs_util.join_path(dir, "src/port.blood"))?
+        assert port.contains("namespace my_calc")
+        assert port.contains("Suggested effects: Pure")
+        assert port.contains("scaffolded") || port.contains("Scaffolded by bloodport")
+
+        let meta = bloodport.fs_util.read_text(bloodport.fs_util.join_path(dir, "bloodport.json"))?
+        assert meta.contains("\"my_calc\"")
+        assert meta.contains("\"src/calc.py\"")
+
+        // Without force, existing file is preserved
+        bloodport.fs_util.write_text(bloodport.fs_util.join_path(dir, "src/port.blood"), "// custom\n")?
+        let _ = bloodport.blood_cli.scaffold_unit("ws", "My-Calc", "Fs", "src/calc.py", false)?
+        let kept = bloodport.fs_util.read_text(bloodport.fs_util.join_path(dir, "src/port.blood"))?
+        assert kept == "// custom\n"
+
+        // With force, scaffold overwrites
+        let _ = bloodport.blood_cli.scaffold_unit("ws", "My-Calc", "Fs", "src/calc.py", true)?
+        let overwritten = bloodport.fs_util.read_text(bloodport.fs_util.join_path(dir, "src/port.blood"))?
+        assert overwritten.contains("Suggested effects: Fs")
+    }
+}

@@ -1,0 +1,23 @@
+namespace bloodport.tests.analyze_test
+
+test "analyze_repo scans infers effects flags risks and ranks" {
+    provide { std.sys.MemFs } {
+        bloodport.fs_util.write_text("repo/src/pure.py", "def add(a, b):\n    return a + b\n")?
+        bloodport.fs_util.write_text("repo/src/risky.js", "const x = eval('1')\nconsole.log(x)\nfetch('http://a')\n")?
+        bloodport.fs_util.write_text("repo/node_modules/ignored.js", "eval('nope')\n")?
+
+        let report = bloodport.analyze.analyze_repo("repo")
+        assert report.total_files == 2u64
+        assert report.risks.len() >= 1u64
+        assert report.candidates[0].effects == "Pure"
+        assert report.candidates[0].score > report.candidates[1].score
+
+        let human = bloodport.analyze.format_human(report)
+        assert human.contains("# bloodport Analysis")
+        assert human.contains("pure.py")
+        assert human.contains("eval(")
+
+        let json = bloodport.analyze.format_json(report)
+        assert json.contains("\"total_files\":2")
+    }
+}

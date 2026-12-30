@@ -1,0 +1,31 @@
+namespace bloodport.tests.json_util_test
+
+test "quote escapes special and control characters" {
+    assert bloodport.json_util.quote("plain") == "\"plain\""
+    assert bloodport.json_util.quote("a\"b\\c") == "\"a\\\"b\\\\c\""
+    assert bloodport.json_util.quote("line1\nline2\r\t!") == "\"line1\\nline2\\r\\t!\""
+}
+
+test "opt_str encodes Some and None" {
+    assert bloodport.json_util.opt_str(.None) == "null"
+    assert bloodport.json_util.opt_str(.Some("ok")) == "\"ok\""
+    assert bloodport.json_util.opt_str(.Some("a\"b")) == "\"a\\\"b\""
+}
+
+test "str_vec formats JSON arrays" {
+    let empty = Vec.new<str>()
+    assert bloodport.json_util.str_vec(empty) == "[]"
+
+    let items = Vec.new<str>()
+    items.push("alpha")
+    items.push("beta")
+    items.push("g\"amma")
+    assert bloodport.json_util.str_vec(items) == "[\"alpha\",\"beta\",\"g\\\"amma\"]"
+}
+
+test "bool_str and u64_str" {
+    assert bloodport.json_util.bool_str(true) == "true"
+    assert bloodport.json_util.bool_str(false) == "false"
+    assert bloodport.json_util.u64_str(0u64) == "0"
+    assert bloodport.json_util.u64_str(42u64) == "42"
+}

@@ -1,0 +1,112 @@
+namespace bloodport.lang
+
+@derive(std.Json, std.Show)
+pub struct LangSpec {
+    pub id: str,
+    pub name: str,
+    pub runtime: str,
+    pub harness: str,
+    pub extensions: str,
+}
+
+pub fn all_languages() -> Vec<LangSpec> {
+    let v = Vec.new<LangSpec>()
+    v.push(LangSpec { id: "python", name: "Python", runtime: "python3", harness: "stdio+json", extensions: "py,pyw,pyi" })
+    v.push(LangSpec { id: "javascript", name: "JavaScript", runtime: "node", harness: "stdio+json", extensions: "js,mjs,cjs,jsx" })
+    v.push(LangSpec { id: "typescript", name: "TypeScript", runtime: "node", harness: "stdio+json", extensions: "ts,mts,cts,tsx" })
+    v.push(LangSpec { id: "rust", name: "Rust", runtime: "cargo", harness: "stdio", extensions: "rs" })
+    v.push(LangSpec { id: "go", name: "Go", runtime: "go", harness: "stdio", extensions: "go" })
+    v.push(LangSpec { id: "c", name: "C", runtime: "clang", harness: "stdio", extensions: "c,h" })
+    v.push(LangSpec { id: "cpp", name: "C++", runtime: "clang++", harness: "stdio", extensions: "cc,cpp,cxx,hpp,hh" })
+    v.push(LangSpec { id: "java", name: "Java", runtime: "java", harness: "stdio", extensions: "java" })
+    v.push(LangSpec { id: "csharp", name: "C#", runtime: "dotnet", harness: "stdio", extensions: "cs" })
+    v.push(LangSpec { id: "ruby", name: "Ruby", runtime: "ruby", harness: "stdio+json", extensions: "rb" })
+    v.push(LangSpec { id: "php", name: "PHP", runtime: "php", harness: "stdio+json", extensions: "php" })
+    v.push(LangSpec { id: "perl", name: "Perl", runtime: "perl", harness: "stdio", extensions: "pl,pm" })
+    v.push(LangSpec { id: "swift", name: "Swift", runtime: "swift", harness: "stdio", extensions: "swift" })
+    v.push(LangSpec { id: "kotlin", name: "Kotlin", runtime: "kotlin", harness: "stdio", extensions: "kt,kts" })
+    v.push(LangSpec { id: "scala", name: "Scala", runtime: "scala", harness: "stdio", extensions: "scala,sc" })
+    v.push(LangSpec { id: "lua", name: "Lua", runtime: "lua", harness: "stdio", extensions: "lua" })
+    v.push(LangSpec { id: "r", name: "R", runtime: "Rscript", harness: "stdio", extensions: "r,R" })
+    v.push(LangSpec { id: "elixir", name: "Elixir", runtime: "elixir", harness: "stdio", extensions: "ex,exs" })
+    v.push(LangSpec { id: "erlang", name: "Erlang", runtime: "erl", harness: "stdio", extensions: "erl,hrl" })
+    v.push(LangSpec { id: "haskell", name: "Haskell", runtime: "runghc", harness: "stdio", extensions: "hs,lhs" })
+    v.push(LangSpec { id: "ocaml", name: "OCaml", runtime: "ocaml", harness: "stdio", extensions: "ml,mli" })
+    v.push(LangSpec { id: "fsharp", name: "F#", runtime: "dotnet", harness: "stdio", extensions: "fs,fsi,fsx" })
+    v.push(LangSpec { id: "clojure", name: "Clojure", runtime: "clojure", harness: "stdio", extensions: "clj,cljs,cljc" })
+    v.push(LangSpec { id: "zig", name: "Zig", runtime: "zig", harness: "stdio", extensions: "zig" })
+    v.push(LangSpec { id: "nim", name: "Nim", runtime: "nim", harness: "stdio", extensions: "nim" })
+    v.push(LangSpec { id: "crystal", name: "Crystal", runtime: "crystal", harness: "stdio", extensions: "cr" })
+    v.push(LangSpec { id: "dart", name: "Dart", runtime: "dart", harness: "stdio", extensions: "dart" })
+    v.push(LangSpec { id: "julia", name: "Julia", runtime: "julia", harness: "stdio", extensions: "jl" })
+    v.push(LangSpec { id: "shell", name: "Shell", runtime: "sh", harness: "stdio", extensions: "sh,bash,zsh" })
+    v.push(LangSpec { id: "powershell", name: "PowerShell", runtime: "pwsh", harness: "stdio", extensions: "ps1,psm1" })
+    v.push(LangSpec { id: "sql", name: "SQL", runtime: "sqlite3", harness: "stdio", extensions: "sql" })
+    v.push(LangSpec { id: "blood", name: "Blood", runtime: "blood", harness: "native", extensions: "blood" })
+    v.push(LangSpec { id: "gleam", name: "Gleam", runtime: "gleam", harness: "stdio", extensions: "gleam" })
+    v.push(LangSpec { id: "vlang", name: "V", runtime: "v", harness: "stdio", extensions: "v" })
+    v.push(LangSpec { id: "d", name: "D", runtime: "ldc2", harness: "stdio", extensions: "d" })
+    v.push(LangSpec { id: "fortran", name: "Fortran", runtime: "gfortran", harness: "stdio", extensions: "f90,f95,f03" })
+    v.push(LangSpec { id: "cobol", name: "COBOL", runtime: "cobc", harness: "stdio", extensions: "cob,cbl" })
+    v.push(LangSpec { id: "ada", name: "Ada", runtime: "gnat", harness: "stdio", extensions: "adb,ads" })
+    v.push(LangSpec { id: "lisp", name: "Common Lisp", runtime: "sbcl", harness: "stdio", extensions: "lisp,lsp" })
+    v.push(LangSpec { id: "scheme", name: "Scheme", runtime: "guile", harness: "stdio", extensions: "scm,ss" })
+    v.push(LangSpec { id: "racket", name: "Racket", runtime: "racket", harness: "stdio", extensions: "rkt" })
+    v.push(LangSpec { id: "prolog", name: "Prolog", runtime: "swipl", harness: "stdio", extensions: "pro" })
+    v.push(LangSpec { id: "groovy", name: "Groovy", runtime: "groovy", harness: "stdio", extensions: "groovy" })
+    v.push(LangSpec { id: "matlab", name: "MATLAB/Octave", runtime: "octave", harness: "stdio", extensions: "m" })
+    v.push(LangSpec { id: "objc", name: "Objective-C", runtime: "clang", harness: "stdio", extensions: "mm" })
+    v.push(LangSpec { id: "solidity", name: "Solidity", runtime: "solc", harness: "stdio", extensions: "sol" })
+    v.push(LangSpec { id: "terraform", name: "HCL", runtime: "terraform", harness: "stdio", extensions: "tf,hcl" })
+    v.push(LangSpec { id: "nix", name: "Nix", runtime: "nix", harness: "stdio", extensions: "nix" })
+    v.push(LangSpec { id: "awk", name: "AWK", runtime: "awk", harness: "stdio", extensions: "awk" })
+    v.push(LangSpec { id: "tcl", name: "Tcl", runtime: "tclsh", harness: "stdio", extensions: "tcl" })
+    v.push(LangSpec { id: "smalltalk", name: "Smalltalk", runtime: "gst", harness: "stdio", extensions: "st" })
+    v.push(LangSpec { id: "pascal", name: "Pascal", runtime: "fpc", harness: "stdio", extensions: "pas,pp" })
+    v.push(LangSpec { id: "elm", name: "Elm", runtime: "elm", harness: "stdio", extensions: "elm" })
+    v.push(LangSpec { id: "purescript", name: "PureScript", runtime: "spago", harness: "stdio", extensions: "purs" })
+    v.push(LangSpec { id: "lean", name: "Lean", runtime: "lean", harness: "stdio", extensions: "lean" })
+    v.push(LangSpec { id: "idris", name: "Idris", runtime: "idris2", harness: "stdio", extensions: "idr" })
+    v.push(LangSpec { id: "agda", name: "Agda", runtime: "agda", harness: "stdio", extensions: "agda" })
+    v
+}
+
+pub fn detect_by_ext(ext: str) -> Option<LangSpec> {
+    if ext.is_empty() {
+        return .None
+    }
+    let langs = all_languages()
+    for l in langs {
+        for candidate in l.extensions.split(",") {
+            if candidate == ext {
+                return .Some(l.clone())
+            }
+        }
+    }
+    .None
+}
+
+pub fn list_human() -> str {
+    let langs = all_languages()
+    let out = std.bytes.Bytes.new()
+    out.push_str("Supported languages (${langs.len()}):\n")
+    for l in langs {
+        out.push_str("  ${l.id} (${l.name}) — ext: ${l.extensions} — runtime: ${l.runtime} — harness: ${l.harness}\n")
+    }
+    out.to_str() ?? ""
+}
+
+pub fn list_json() -> str {
+    std.json.encode(all_languages())
+}
+
+test "detect_by_ext recognizes core languages" {
+    let py = detect_by_ext("py")
+    assert py is .Some(_)
+    let ts = detect_by_ext("ts")
+    assert ts is .Some(_)
+    let bl = detect_by_ext("blood")
+    assert bl is .Some(_)
+    let unknown = detect_by_ext("zzzz")
+    assert unknown is .None
+}

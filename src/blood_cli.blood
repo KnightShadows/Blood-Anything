@@ -1,0 +1,110 @@
+namespace bloodport.blood_cli
+
+pub fn find_blood_bin() -> str needs { std.sys.Env } {
+    let env_bin = std.sys.Env.var("BLOOD_BIN") ?? ""
+    if !env_bin.is_empty() { env_bin } else { "blood" }
+}
+
+pub fn blood_version() -> Option<str> needs { std.sys.Env, std.sys.Process } {
+    bloodport.process.probe_version(find_blood_bin(), "--version")
+}
+
+pub fn unit_dir(cwd: str, unit: str) -> str {
+    bloodport.fs_util.join_path(cwd, "blood/$unit")
+}
+
+pub fn unit_binary_path(cwd: str, unit: str) -> str {
+    bloodport.fs_util.join_path(cwd, "blood/$unit/$unit.exe")
+}
+
+pub fn scaffold_unit(
+    cwd: str,
+    unit: str,
+    effects_csv: str,
+    source_file: str,
+    force: bool,
+) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let safe = bloodport.fs_util.safe_unit_name(unit)
+    let dir = unit_dir(cwd, safe)
+    bloodport.fs_util.ensure_dir(dir)?
+    bloodport.fs_util.ensure_dir(bloodport.fs_util.join_path(dir, "src"))?
+    bloodport.fs_util.ensure_dir(bloodport.fs_util.join_path(dir, "cases"))?
+
+    let pkg_path = bloodport.fs_util.join_path(dir, "package.blood")
+    let port_path = bloodport.fs_util.join_path(dir, "src/port.blood")
+    let meta_path = bloodport.fs_util.join_path(dir, "bloodport.json")
+
+    if force || !bloodport.fs_util.exists(pkg_path) {
+        let pkg = "Package {\n    name: \"$safe\"\n    entry: \"$safe.main\"\n}\n"
+        bloodport.fs_util.write_text(pkg_path, pkg)?
+    }
+
+    if force || !bloodport.fs_util.exists(port_path) {
+        let cb = std.bytes.Bytes.new()
+        cb.push_str("// Scaffolded by bloodport for unit `$safe`\n")
+        cb.push_str("// Original source: $source_file\n")
+        cb.push_str("// Suggested effects: $effects_csv\n")
+        cb.push_str("namespace $safe\n\n")
+        cb.push_str("pub fn transform(input: str) -> str {\n")
+        cb.push_str("    input.clone()\n")
+        cb.push_str("}\n\n")
+        cb.push_str("pub fn main() -> u8 needs { std.sys.Stdio } {\n")
+        cb.push_str("    provide { std.sys.Host } {\n")
+        cb.push_str("        let buf = std.bytes.Bytes.new()\n")
+        cb.push_str("        while true {\n")
+        cb.push_str("            let n = std.sys.Stdio.read_in(mut buf) ?? 0u64\n")
+        cb.push_str("            if n == 0u64 { break }\n")
+        cb.push_str("        }\n")
+        cb.push_str("        let input = buf.to_str() ?? \"\"\n")
+        cb.push_str("        let out = transform(input)\n")
+        cb.push_str("        let ob = std.bytes.of_str(out)\n")
+        cb.push_str("        std.sys.Stdio.write_out(ob.view_of()) ?? ()\n")
+        cb.push_str("        0\n")
+        cb.push_str("    }\n")
+        cb.push_str("}\n\n")
+        cb.push_str("test \"identity smoke\" {\n")
+        cb.push_str("    assert transform(\"hello\") == \"hello\"\n")
+        cb.push_str("}\n")
+        bloodport.fs_util.write_text(port_path, cb.to_str() ?? "")?
+    }
+
+    if force || !bloodport.fs_util.exists(meta_path) {
+        let mb = std.bytes.Bytes.new()
+        mb.push_str("{\n  \"unit\": ")
+        mb.push_str(bloodport.json_util.quote(safe))
+        mb.push_str(",\n  \"source\": ")
+        mb.push_str(bloodport.json_util.quote(source_file))
+        mb.push_str(",\n  \"effects\": ")
+        mb.push_str(bloodport.json_util.quote(effects_csv))
+        mb.push_str("\n}\n")
+        bloodport.fs_util.write_text(meta_path, mb.to_str() ?? "")?
+    }
+
+    dir
+}
+
+pub fn build_unit(cwd: str, unit: str) -> bloodport.process.Captured needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let safe = bloodport.fs_util.safe_unit_name(unit)
+    let dir = unit_dir(cwd, safe)
+    let args = Vec.new<str>()
+    args.push("build")
+    args.push("-o")
+    args.push("$safe.exe")
+    bloodport.process.run_program(find_blood_bin(), args, dir)?
+}
+
+pub fn check_unit(cwd: str, unit: str) -> bloodport.process.Captured needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let safe = bloodport.fs_util.safe_unit_name(unit)
+    let dir = unit_dir(cwd, safe)
+    let args = Vec.new<str>()
+    args.push("check")
+    bloodport.process.run_program(find_blood_bin(), args, dir)?
+}
+
+pub fn test_unit(cwd: str, unit: str) -> bloodport.process.Captured needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let safe = bloodport.fs_util.safe_unit_name(unit)
+    let dir = unit_dir(cwd, safe)
+    let args = Vec.new<str>()
+    args.push("test")
+    bloodport.process.run_program(find_blood_bin(), args, dir)?
+}

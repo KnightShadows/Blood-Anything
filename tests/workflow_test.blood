@@ -1,0 +1,63 @@
+namespace bloodport.tests.workflow_test
+
+test "cmd_selftest passes" {
+    let (ok, text) = bloodport.workflow.cmd_selftest()
+    assert ok
+    assert text.contains("PASS")
+}
+
+test "workflow lifecycle bridge record cases report package map next obligations" {
+    provide { std.sys.Host, std.sys.MemFs, std.sys.Clock.Fixed } {
+        let opts = bloodport.cli.Options { cwd: "ws", force: true, effects: .Some("Pure") }
+
+        assert bloodport.workflow.cmd_next(opts, .None).contains("analyze")
+        assert bloodport.workflow.cmd_next(opts, .Some("alpha")).contains("bridge alpha")
+
+        let b_out = bloodport.workflow.cmd_bridge(opts, "alpha")?
+        assert b_out.contains("Scaffolded Blood unit 'alpha'")
+        assert bloodport.workflow.cmd_next(opts, .Some("alpha")).contains("record alpha")
+
+        let r_out = bloodport.workflow.cmd_record(opts, "alpha")?
+        assert r_out.contains("Recorded 7 case(s)")
+        assert bloodport.workflow.cmd_next(opts, .Some("alpha")).contains("build alpha")
+
+        let c_out = bloodport.workflow.cmd_cases(opts, "alpha")?
+        assert c_out.contains("Cases: 7")
+
+        let rep_out = bloodport.workflow.cmd_report(opts, "alpha")?
+        assert rep_out.contains("REPORT.md")
+
+        let pkg_out = bloodport.workflow.cmd_package(opts, "alpha")?
+        assert pkg_out.contains("SHA256SUMS")
+
+        let map_out = bloodport.workflow.cmd_map(opts)
+        assert map_out.contains("alpha")
+
+        let ob_opts = bloodport.cli.Options { cwd: "ws", check: true }
+        let (ob_ok, ob_text) = bloodport.workflow.cmd_obligations(ob_opts)
+        assert !ob_ok
+        assert ob_text.contains("alpha")
+    }
+}
+
+test "cmd_rules cmd_setup and cmd_clean" {
+    provide { std.sys.MemFs } {
+        let opts = bloodport.cli.Options { cwd: "ws", write: true }
+
+        let setup_out = bloodport.workflow.cmd_setup(opts)?
+        assert setup_out.contains(".mcp.json")
+        let mcp_cfg = bloodport.fs_util.read_text("ws/.mcp.json")?
+        assert mcp_cfg.contains("bloodport")
+
+        let add_args = Vec.new<str>()
+        add_args.push("add")
+        add_args.push("Keep slices borrowed.")
+        let _ = bloodport.workflow.cmd_rules(opts, add_args)?
+        let rules_out = bloodport.workflow.cmd_rules(opts, Vec.new<str>())?
+        assert rules_out.contains("Keep slices borrowed.")
+
+        bloodport.fs_util.write_text("ws/blood/alpha/.blood-store/tmp", "x")?
+        let clean_out = bloodport.workflow.cmd_clean(opts)
+        assert clean_out.contains("Cleaned 1")
+    }
+}

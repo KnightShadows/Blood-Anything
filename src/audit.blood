@@ -1,0 +1,71 @@
+namespace bloodport.audit
+
+@derive(std.Json, std.Show)
+pub struct AuditEntry {
+    pub ts: u64,
+    pub action: str,
+    pub unit: Option<str>,
+    pub status: str,
+    pub detail: str,
+}
+
+pub fn audit_log_path(cwd: str) -> str {
+    bloodport.fs_util.join_path(cwd, "blood/audit.jsonl")
+}
+
+pub fn append_event(
+    cwd: str,
+    action: str,
+    unit: Option<str>,
+    status: str,
+    detail: str,
+) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let entry = AuditEntry {
+        ts: std.sys.Clock.now(),
+        action: action.clone(),
+        unit: unit.clone(),
+        status: status.clone(),
+        detail: detail.clone(),
+    }
+    let line = std.json.encode(entry)
+    bloodport.fs_util.append_line(audit_log_path(cwd), line)?
+}
+
+pub fn load_events(cwd: str) -> Vec<AuditEntry> needs { std.sys.Fs } {
+    let path = audit_log_path(cwd)
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => return Vec.new<AuditEntry>(),
+        std.Malformed { .. } => return Vec.new<AuditEntry>(),
+    }
+    let out = Vec.new<AuditEntry>()
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() {
+            continue
+        }
+        let decoded = try { std.json.decode<AuditEntry>(trimmed)? } catch {
+            std.json.Bad { .. } => continue,
+        }
+        out.push(decoded)
+    }
+    out
+}
+
+pub fn format_log(cwd: str, as_json: bool) -> str needs { std.sys.Fs } {
+    let events = load_events(cwd)
+    if as_json {
+        return std.json.encode(events)
+    }
+    if events.is_empty() {
+        return "No audit events recorded yet.\n"
+    }
+    let buf = std.bytes.Bytes.new()
+    for e in events {
+        let u = match e.unit {
+            .Some(v) => v,
+            .None => "-",
+        }
+        buf.push_str("[${e.ts}] ${e.action} unit=$u status=${e.status} ${e.detail}\n")
+    }
+    buf.to_str() ?? ""
+}

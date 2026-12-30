@@ -1,0 +1,197 @@
+namespace bloodport.analyze
+
+@derive(std.Json, std.Show)
+pub struct FileCandidate {
+    pub path: str,
+    pub language: str,
+    pub lines: u64,
+    pub effects: str,
+    pub risk_count: u64,
+    pub score: u64,
+}
+
+@derive(std.Json, std.Show)
+pub struct RiskFinding {
+    pub path: str,
+    pub line: u64,
+    pub pattern: str,
+}
+
+@derive(std.Json, std.Show)
+pub struct AnalysisReport {
+    pub root: str,
+    pub total_files: u64,
+    pub total_lines: u64,
+    pub candidates: Vec<FileCandidate>,
+    pub risks: Vec<RiskFinding>,
+}
+
+fn has_any(text: str, needles: Vec<str>) -> bool {
+    for n in needles {
+        if text.contains(n) {
+            return true
+        }
+    }
+    false
+}
+
+fn infer_effects(text: str) -> str {
+    let effects = Vec.new<str>()
+
+    let fs_needles = Vec.new<str>()
+    fs_needles.push("readFile")
+    fs_needles.push("writeFile")
+    fs_needles.push("open(")
+    fs_needles.push("fs::")
+    fs_needles.push("os.Open")
+    fs_needles.push("std.sys.Fs")
+    if has_any(text, fs_needles) {
+        effects.push("Fs")
+    }
+
+    let net_needles = Vec.new<str>()
+    net_needles.push("fetch(")
+    net_needles.push("http")
+    net_needles.push("socket")
+    net_needles.push("TcpStream")
+    net_needles.push("net.Dial")
+    if has_any(text, net_needles) {
+        effects.push("Net")
+    }
+
+    let console_needles = Vec.new<str>()
+    console_needles.push("console.log")
+    console_needles.push("println!")
+    console_needles.push("print(")
+    console_needles.push("fmt.Print")
+    console_needles.push("Stdio")
+    if has_any(text, console_needles) {
+        effects.push("Console")
+    }
+
+    let err_needles = Vec.new<str>()
+    err_needles.push("throw ")
+    err_needles.push("panic!")
+    err_needles.push("raise ")
+    err_needles.push("Result<")
+    err_needles.push("fails {")
+    if has_any(text, err_needles) {
+        effects.push("Error")
+    }
+
+    if effects.is_empty() {
+        "Pure"
+    } else {
+        std.text.join(effects, ",")
+    }
+}
+
+fn scan_risks(path: str, text: str, mut findings: Vec<RiskFinding>) -> u64 {
+    let count: u64 = 0u64
+    let lines = text.lines()
+    for i in 0..lines.len() {
+        let ln = lines[i]
+        let lineno = i + 1u64
+        if ln.contains("eval(") {
+            findings.push(RiskFinding { path: path.clone(), line: lineno, pattern: "eval(" })
+            count = count + 1u64
+        } else if ln.contains("unsafe ") || ln.contains("unsafe{") {
+            findings.push(RiskFinding { path: path.clone(), line: lineno, pattern: "unsafe" })
+            count = count + 1u64
+        } else if ln.contains("subprocess") || ln.contains("child_process") || ln.contains("os.system(") {
+            findings.push(RiskFinding { path: path.clone(), line: lineno, pattern: "shell_exec" })
+            count = count + 1u64
+        } else if ln.contains("unwrap(") {
+            findings.push(RiskFinding { path: path.clone(), line: lineno, pattern: "unwrap(" })
+            count = count + 1u64
+        }
+    }
+    count
+}
+
+fn compute_score(lines: u64, effects: str, risk_count: u64) -> u64 {
+    let base: u64 = 100u64
+    let pure_bonus: u64 = if effects == "Pure" { 40u64 } else { 0u64 }
+    let size_score: u64 = if lines > 0u64 && lines <= 400u64 { 30u64 } else if lines <= 1200u64 { 15u64 } else { 0u64 }
+    let penalty: u64 = std.num.min(risk_count * 10u64, 60u64)
+    if base + pure_bonus + size_score > penalty {
+        base + pure_bonus + size_score - penalty
+    } else {
+        1u64
+    }
+}
+
+pub fn analyze_repo(root: str) -> AnalysisReport needs { std.sys.Fs } {
+    let files = bloodport.fs_util.collect_files(root, 2000u64)
+    let candidates = Vec.new<FileCandidate>()
+    let risks = Vec.new<RiskFinding>()
+    let total_lines: u64 = 0u64
+
+    for path in files {
+        let ext = bloodport.fs_util.file_ext(path)
+        let lang_opt = bloodport.lang.detect_by_ext(ext)
+        let lang_name = match lang_opt {
+            .Some(spec) => spec.name,
+            .None => continue,
+        }
+        let text = try { std.sys.Fs.read_text(path)? } catch {
+            std.sys.IoError { .. } => continue,
+            std.Malformed { .. } => continue,
+        }
+        let lines = bloodport.fs_util.count_lines(text)
+        total_lines = total_lines + lines
+        let effects = infer_effects(text)
+        let risk_count = scan_risks(path, text, mut risks)
+        let score = compute_score(lines, effects, risk_count)
+        candidates.push(FileCandidate {
+            path: path.clone(),
+            language: lang_name,
+            lines: lines,
+            effects: effects,
+            risk_count: risk_count,
+            score: score,
+        })
+    }
+
+    candidates.sort_by { (a: FileCandidate, b: FileCandidate) -> std.Ordering => b.score.cmp(a.score) }
+
+    AnalysisReport {
+        root: root.clone(),
+        total_files: candidates.len(),
+        total_lines: total_lines,
+        candidates: candidates,
+        risks: risks,
+    }
+}
+
+pub fn format_human(report: AnalysisReport) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# bloodport Analysis\n")
+    out.push_str("Root: ${report.root}\n")
+    out.push_str("Source files: ${report.total_files} (${report.total_lines} lines)\n")
+    out.push_str("Risk findings: ${report.risks.len()}\n\n")
+    out.push_str("Top migration candidates:\n")
+    let limit = std.num.min(report.candidates.len(), 20u64)
+    for i in 0..limit {
+        let c = report.candidates[i]
+        out.push_str("  ${i + 1u64}. [score ${c.score}] ${c.path} (${c.language}, ${c.lines} lines, effects: ${c.effects}, risks: ${c.risk_count})\n")
+    }
+    if !report.risks.is_empty() {
+        out.push_str("\nRisk patterns:\n")
+        let rlimit = std.num.min(report.risks.len(), 15u64)
+        for i in 0..rlimit {
+            let r = report.risks[i]
+            out.push_str("  - ${r.path}:${r.line} (${r.pattern})\n")
+        }
+    }
+    out.to_str() ?? ""
+}
+
+pub fn format_json(report: AnalysisReport) -> str {
+    std.json.encode(report)
+}
+
+test "infer_effects detects pure and fs" {
+    assert infer_effects("fn add(a: i64, b: i64) -> i64 { a + b }") == "Pure"
+    assert infer_effects("let s = std.sys.Fs.read_text(p)") == "Fs"
+}

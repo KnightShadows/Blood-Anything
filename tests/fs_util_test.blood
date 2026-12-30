@@ -1,0 +1,60 @@
+namespace bloodport.tests.fs_util_test
+
+test "join_path and parent_dir" {
+    assert bloodport.fs_util.join_path(".", "src/main.blood") == "src/main.blood"
+    assert bloodport.fs_util.join_path("src", ".") == "src"
+    assert bloodport.fs_util.join_path("", "file.txt") == "file.txt"
+    let p = bloodport.fs_util.join_path("blood", "unit")
+    assert p.contains("blood") && p.contains("unit")
+    assert bloodport.fs_util.parent_dir("a/b/c.txt") == "a/b"
+}
+
+test "file_ext and file_name" {
+    assert bloodport.fs_util.file_ext("src/app/parser.ts") == "ts"
+    assert bloodport.fs_util.file_ext("src/app/Makefile") == ""
+    assert bloodport.fs_util.file_ext("dir.with.dots/noext") == ""
+    assert bloodport.fs_util.file_name("src/app/main.py") == "main.py"
+    assert bloodport.fs_util.file_name("standalone.blood") == "standalone.blood"
+}
+
+test "is_ignored_dir skips build and cache directories" {
+    assert bloodport.fs_util.is_ignored_dir(".git")
+    assert bloodport.fs_util.is_ignored_dir("node_modules")
+    assert bloodport.fs_util.is_ignored_dir("target")
+    assert bloodport.fs_util.is_ignored_dir(".blood-store")
+    assert bloodport.fs_util.is_ignored_dir("__pycache__")
+    assert !bloodport.fs_util.is_ignored_dir("src")
+    assert !bloodport.fs_util.is_ignored_dir("tests")
+}
+
+test "safe_unit_name normalizes punctuation and case" {
+    assert bloodport.fs_util.safe_unit_name("My-Parser.ts") == "my_parser_ts"
+    assert bloodport.fs_util.safe_unit_name("path/to/Unit 1") == "path_to_unit_1"
+    assert bloodport.fs_util.safe_unit_name("!!!") == "unit"
+}
+
+test "count_lines handles empty and trailing newlines" {
+    assert bloodport.fs_util.count_lines("") == 0u64
+    assert bloodport.fs_util.count_lines("one") == 1u64
+    assert bloodport.fs_util.count_lines("one\n") == 1u64
+    assert bloodport.fs_util.count_lines("one\ntwo\nthree\n") == 3u64
+    assert bloodport.fs_util.count_lines("one\ntwo") == 2u64
+}
+
+test "MemFs read write append and collect_files" {
+    provide { std.sys.MemFs } {
+        bloodport.fs_util.write_text("repo/src/a.py", "print(1)\n")?
+        bloodport.fs_util.append_line("repo/src/a.py", "print(2)")?
+        assert bloodport.fs_util.exists("repo/src/a.py")
+        let content = bloodport.fs_util.read_text("repo/src/a.py")?
+        assert content.contains("print(1)") && content.contains("print(2)")
+
+        bloodport.fs_util.write_text("repo/node_modules/skip.js", "x")?
+        let files = bloodport.fs_util.collect_files("repo", 50u64)
+        assert files.len() == 1u64
+        assert files[0].contains("a.py")
+
+        bloodport.fs_util.remove_tree_quiet("repo")
+        assert !bloodport.fs_util.exists("repo/src/a.py")
+    }
+}

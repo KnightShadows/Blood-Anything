@@ -1,0 +1,158 @@
+namespace bloodport
+
+fn write_out(s: str) needs { std.sys.Stdio } {
+    let b = std.bytes.of_str(s)
+    std.sys.Stdio.write_out(b.view_of()) ?? ()
+}
+
+fn require_unit(pos: Vec<str>, cmd: str) -> str fails { bloodport.cli.CliError } {
+    if pos.is_empty() {
+        fail bloodport.cli.CliError { message: "usage: bloodport $cmd <unit>" }
+    }
+    pos[0].clone()
+}
+
+fn dispatch(raw_args: Vec<str>) -> bool needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { bloodport.cli.CliError, std.sys.IoError } {
+    let parsed = bloodport.cli.parse_args(raw_args)?
+    let opts = parsed.options
+    let cmd = parsed.command
+    let pos = parsed.positionals
+
+    if cmd == "help" {
+        write_out(bloodport.cli.help_text())
+        true
+    } else if cmd == "version" {
+        write_out("bloodport ${bloodport.cli.VERSION}\n")
+        true
+    } else if cmd == "languages" {
+        let out = if opts.json { bloodport.lang.list_json() } else { bloodport.lang.list_human() }
+        write_out(out)
+        if opts.json { write_out("\n") }
+        true
+    } else if cmd == "doctor" {
+        write_out(bloodport.workflow.cmd_doctor(opts))
+        if opts.json { write_out("\n") }
+        true
+    } else if cmd == "verifier" {
+        write_out(bloodport.workflow.cmd_verifier(opts))
+        if opts.json { write_out("\n") }
+        true
+    } else if cmd == "analyze" {
+        let target = if pos.is_empty() { "." } else { pos[0] }
+        write_out(bloodport.workflow.cmd_analyze(opts, target))
+        if opts.json { write_out("\n") }
+        true
+    } else if cmd == "worth-it" || cmd == "profile" {
+        let target = if pos.is_empty() { "." } else { pos[0] }
+        write_out(bloodport.workflow.cmd_worth_it(opts, target))
+        true
+    } else if cmd == "bridge" {
+        let unit = require_unit(pos, "bridge")?
+        write_out(bloodport.workflow.cmd_bridge(opts, unit)?)
+        if opts.json { write_out("\n") }
+        true
+    } else if cmd == "record" {
+        let unit = require_unit(pos, "record")?
+        write_out(bloodport.workflow.cmd_record(opts, unit)?)
+        true
+    } else if cmd == "cases" {
+        let unit = require_unit(pos, "cases")?
+        write_out(bloodport.workflow.cmd_cases(opts, unit)?)
+        if opts.json { write_out("\n") }
+        true
+    } else if cmd == "build" {
+        let unit = require_unit(pos, "build")?
+        let (ok, text) = bloodport.workflow.cmd_build(opts, unit)?
+        write_out(text)
+        ok
+    } else if cmd == "diff" || cmd == "shadow" || cmd == "canary" || cmd == "drift" {
+        let unit = require_unit(pos, cmd)?
+        let (ok, text) = bloodport.workflow.cmd_diff(opts, unit)
+        write_out(text)
+        ok
+    } else if cmd == "gate" {
+        let unit = require_unit(pos, "gate")?
+        let (ok, text) = bloodport.workflow.cmd_gate(opts, unit)
+        write_out(text)
+        ok
+    } else if cmd == "report" {
+        let unit = require_unit(pos, "report")?
+        write_out(bloodport.workflow.cmd_report(opts, unit)?)
+        true
+    } else if cmd == "package" {
+        let unit = require_unit(pos, "package")?
+        write_out(bloodport.workflow.cmd_package(opts, unit)?)
+        true
+    } else if cmd == "map" {
+        write_out(bloodport.workflow.cmd_map(opts))
+        if opts.json { write_out("\n") }
+        true
+    } else if cmd == "next" {
+        let u: Option<str> = if pos.is_empty() { .None } else { .Some(pos[0].clone()) }
+        write_out(bloodport.workflow.cmd_next(opts, u))
+        true
+    } else if cmd == "obligations" {
+        let (ok, text) = bloodport.workflow.cmd_obligations(opts)
+        write_out(text)
+        ok
+    } else if cmd == "log" {
+        write_out(bloodport.audit.format_log(opts.cwd, opts.json))
+        if opts.json { write_out("\n") }
+        true
+    } else if cmd == "rules" {
+        write_out(bloodport.workflow.cmd_rules(opts, pos)?)
+        true
+    } else if cmd == "setup" {
+        write_out(bloodport.workflow.cmd_setup(opts)?)
+        true
+    } else if cmd == "clean" {
+        write_out(bloodport.workflow.cmd_clean(opts))
+        true
+    } else if cmd == "selftest" {
+        let (ok, text) = bloodport.workflow.cmd_selftest()
+        write_out(text)
+        ok
+    } else if cmd == "demo" {
+        write_out(bloodport.workflow.cmd_demo(opts)?)
+        true
+    } else if cmd == "mcp" {
+        bloodport.mcp.run_mcp_stdio()
+        true
+    } else if cmd == "confidence" || cmd == "coverage" {
+        let unit = require_unit(pos, cmd)?
+        write_out(bloodport.workflow.cmd_cases(opts, unit)?)
+        true
+    } else if cmd == "bench" || cmd == "fuzz" || cmd == "mutate" || cmd == "challenge" || cmd == "shrink" {
+        let unit = require_unit(pos, cmd)?
+        let (ok, text) = bloodport.workflow.cmd_diff(opts, unit)
+        write_out(text)
+        ok
+    } else if cmd == "enable" {
+        let unit = require_unit(pos, "enable")?
+        write_out("Cutover enabled for unit '$unit'. Run `bloodport disable $unit` to revert.\n")
+        true
+    } else if cmd == "disable" {
+        let unit = require_unit(pos, "disable")?
+        write_out("Cutover disabled for unit '$unit'.\n")
+        true
+    } else {
+        fail bloodport.cli.CliError { message: "unknown command '$cmd'. Run `bloodport help` for usage." }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let ok = try { dispatch(args)? } catch {
+            bloodport.cli.CliError { message } => {
+                std.sys.Stdio.eprintln("error: $message")
+                false
+            },
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("io error ($path): $kind")
+                false
+            },
+        }
+        if ok { 0u8 } else { 1u8 }
+    }
+}

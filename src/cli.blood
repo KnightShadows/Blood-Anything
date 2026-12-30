@@ -1,0 +1,280 @@
+namespace bloodport.cli
+
+pub const VERSION: str = "0.1.0"
+
+pub fn help_text() -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("bloodport — Rewrite apps in 57 languages into Blood lang, one verified piece at a time.\n\n")
+    b.push_str("Usage: bloodport <COMMAND> [OPTIONS]\n\n")
+    b.push_str("Commands:\n")
+    b.push_str("  languages    List supported languages, extensions, runtimes and harness support\n")
+    b.push_str("  analyze      1. Map a repository and write a ranked, dependency-aware Blood plan\n")
+    b.push_str("  worth-it     Profile a workload and estimate whether porting to Blood is worth it\n")
+    b.push_str("  profile      Profile a workload and report timing statistics\n")
+    b.push_str("  bridge       2. Scaffold a Blood unit package with effect signatures (needs/fails)\n")
+    b.push_str("  record       3a. Record baseline cases into cases/cases.jsonl\n")
+    b.push_str("  cases        Inspect recorded cases (--stats, --minimize [--write])\n")
+    b.push_str("  build        3b. Compile the Blood unit with `blood build`\n")
+    b.push_str("  diff         3c. Replay recorded cases against the compiled Blood port\n")
+    b.push_str("  canary       Calibrate replay: real answers accepted, altered expectations rejected\n")
+    b.push_str("  mutate       Mutation-test the port by compiling variants and replaying cases\n")
+    b.push_str("  challenge    Compare extra --cases against the original and port\n")
+    b.push_str("  shrink       Minimize a failing --input to a smaller counterexample\n")
+    b.push_str("  drift        Re-run the original command on recorded cases to detect oracle drift\n")
+    b.push_str("  bench        3d. Benchmark the port against the original command\n")
+    b.push_str("  fuzz         3e. Differential fuzz the port against the original command\n")
+    b.push_str("  shadow       4. Compare the original command and the port side by side\n")
+    b.push_str("  confidence   Report verification evidence and coverage summary\n")
+    b.push_str("  obligations  List units and remaining cutover blockers (--check exits non-zero)\n")
+    b.push_str("  gate         5. Run the definition-of-done checks for a Blood port unit\n")
+    b.push_str("  selftest     Plant broken ports in a scratch dir and prove checks catch them\n")
+    b.push_str("  log          Show the append-only audit trail in blood/audit.jsonl\n")
+    b.push_str("  package      6. Build a distributable folder with SHA-256 checksum metadata\n")
+    b.push_str("  enable       6b. Generate a shadow/fallback bridge descriptor for a unit\n")
+    b.push_str("  disable      6c. Disable the generated bridge for a unit\n")
+    b.push_str("  next         Show the exact next command to advance a unit to cutover\n")
+    b.push_str("  report       Write a unit's REPORT.md scorecard\n")
+    b.push_str("  map          Show every scaffolded unit under blood/ with gate state\n")
+    b.push_str("  doctor       Check Blood compiler, Clang and local runtime status\n")
+    b.push_str("  verifier     Show tool, compiler, and runtime fingerprints\n")
+    b.push_str("  rules        Show built-in + project rules (`rules add '<rule>'` persists)\n")
+    b.push_str("  setup        Print or write MCP config (.mcp.json)\n")
+    b.push_str("  clean        Remove build caches and target artifacts under blood/\n")
+    b.push_str("  demo         Run the full end-to-end loop in ./blood-demo (or --cwd <dir>)\n")
+    b.push_str("  mcp          Serve core steps as MCP tools over stdio (JSON-RPC 2.0)\n")
+    b.push_str("  help         Print this message\n\n")
+    b.push_str("Options:\n")
+    b.push_str("  --json              Emit machine-readable JSON\n")
+    b.push_str("  --cwd <dir>         Target workspace directory (default: .)\n")
+    b.push_str("  --force             Overwrite existing scaffolded files\n")
+    b.push_str("  --cmd <command>     Original program command\n")
+    b.push_str("  --language <lang>   Source language id/alias/extension\n")
+    b.push_str("  --file <path>       Original source file for a function port\n")
+    b.push_str("  --function <name>   Exported function to port and verify\n")
+    b.push_str("  --protocol <mode>   auto, stdio (default) or json-function\n")
+    b.push_str("  --cases <file>      JSONL case file for record or challenge\n")
+    b.push_str("  --effects <list>    Comma-separated suggested effects for bridge\n")
+    b.push_str("  --iterations <n>    Iterations for bench/fuzz/worth-it\n")
+    b.push_str("  --seed <n>          Deterministic seed for fuzz\n")
+    b.push_str("  --target <x>        Minimum speedup target for worth-it\n")
+    b.push_str("  --stats             Show distribution stats for cases\n")
+    b.push_str("  --minimize          Deduplicate cases\n")
+    b.push_str("  --all               Show every failing case in diff\n")
+    b.push_str("  --no-edge-cases     Skip built-in edge cases in record\n")
+    b.push_str("  --keep              Keep failing fuzz/challenge inputs\n")
+    b.push_str("  --check             Exit non-zero if obligations remain open\n")
+    b.push_str("  --write             Write deduplicated cases or .mcp.json\n")
+    b.push_str("  --input <text>      Failing input for shrink\n")
+    b.push_str("  -h, --help          Print help\n")
+    b.push_str("  -V, --version       Print version\n")
+    b.to_str() ?? ""
+}
+
+pub struct Options {
+    pub json: bool = false,
+    pub force: bool = false,
+    pub cwd: str = ".",
+    pub cases_file: Option<str> = .None,
+    pub cmd: Option<str> = .None,
+    pub iterations: Option<u64> = .None,
+    pub seed: Option<u64> = .None,
+    pub write: bool = false,
+    pub stats: bool = false,
+    pub minimize: bool = false,
+    pub check: bool = false,
+    pub target_speedup: str = "1.30",
+    pub effects: Option<str> = .None,
+    pub all: bool = false,
+    pub no_edge_cases: bool = false,
+    pub keep: bool = false,
+    pub input: Option<str> = .None,
+    pub language: Option<str> = .None,
+    pub source_file: Option<str> = .None,
+    pub function: Option<str> = .None,
+    pub protocol: Option<str> = .None,
+    pub limit: Option<u64> = .None,
+    pub strict: bool = false,
+    pub shrink: bool = false,
+    pub skill: bool = false,
+}
+
+pub struct ParsedArgs {
+    pub command: str,
+    pub positionals: Vec<str>,
+    pub options: Options,
+}
+
+pub struct CliError {
+    pub message: str,
+}
+
+fn take_opt_value(args: Vec<str>, idx: u64, flag: str, inline: Option<str>) -> (str, u64) fails { CliError } {
+    match inline {
+        .Some(v) => (v.clone(), idx + 1u64),
+        .None => {
+            if idx + 1u64 >= args.len() {
+                fail CliError { message: "missing value after --$flag" }
+            }
+            (args[idx + 1u64].clone(), idx + 2u64)
+        },
+    }
+}
+
+pub fn parse_args(args: Vec<str>) -> ParsedArgs fails { CliError } {
+    let command: Option<str> = .None
+    let positionals = Vec.new<str>()
+    let opts = Options {}
+
+    let i: u64 = 0u64
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "-h" || arg == "--help" {
+            return ParsedArgs { command: "help", positionals: positionals, options: opts }
+        }
+        if arg == "-V" || arg == "--version" {
+            return ParsedArgs { command: "version", positionals: positionals, options: opts }
+        }
+        if arg.starts_with("--") {
+            let rest = arg[2..arg.len()]
+            let name = rest.clone()
+            let inline: Option<str> = .None
+            let eq = try { rest.find("=")? } catch {
+                std.NotFound { .. } => rest.len(),
+            }
+            if eq < rest.len() {
+                name = rest[0..eq].clone()
+                inline = .Some(rest[eq + 1u64..rest.len()].clone())
+            }
+            if name == "json" {
+                opts.json = true
+                i = i + 1u64
+            } else if name == "force" {
+                opts.force = true
+                i = i + 1u64
+            } else if name == "write" {
+                opts.write = true
+                i = i + 1u64
+            } else if name == "stats" {
+                opts.stats = true
+                i = i + 1u64
+            } else if name == "minimize" {
+                opts.minimize = true
+                i = i + 1u64
+            } else if name == "check" {
+                opts.check = true
+                i = i + 1u64
+            } else if name == "all" {
+                opts.all = true
+                i = i + 1u64
+            } else if name == "no-edge-cases" {
+                opts.no_edge_cases = true
+                i = i + 1u64
+            } else if name == "keep" {
+                opts.keep = true
+                i = i + 1u64
+            } else if name == "strict" {
+                opts.strict = true
+                i = i + 1u64
+            } else if name == "shrink" {
+                opts.shrink = true
+                i = i + 1u64
+            } else if name == "skill" {
+                opts.skill = true
+                i = i + 1u64
+            } else if name == "cwd" {
+                let (v, next) = take_opt_value(args, i, name, inline)?
+                opts.cwd = v
+                i = next
+            } else if name == "cases" {
+                let (v, next) = take_opt_value(args, i, name, inline)?
+                opts.cases_file = .Some(v)
+                i = next
+            } else if name == "cmd" {
+                let (v, next) = take_opt_value(args, i, name, inline)?
+                opts.cmd = .Some(v)
+                i = next
+            } else if name == "language" {
+                let (v, next) = take_opt_value(args, i, name, inline)?
+                opts.language = .Some(v)
+                i = next
+            } else if name == "file" {
+                let (v, next) = take_opt_value(args, i, name, inline)?
+                opts.source_file = .Some(v)
+                i = next
+            } else if name == "function" {
+                let (v, next) = take_opt_value(args, i, name, inline)?
+                opts.function = .Some(v)
+                i = next
+            } else if name == "protocol" {
+                let (v, next) = take_opt_value(args, i, name, inline)?
+                opts.protocol = .Some(v)
+                i = next
+            } else if name == "effects" {
+                let (v, next) = take_opt_value(args, i, name, inline)?
+                opts.effects = .Some(v)
+                i = next
+            } else if name == "input" {
+                let (v, next) = take_opt_value(args, i, name, inline)?
+                opts.input = .Some(v)
+                i = next
+            } else if name == "target" {
+                let (v, next) = take_opt_value(args, i, name, inline)?
+                opts.target_speedup = v
+                i = next
+            } else if name == "iterations" {
+                let (v, next) = take_opt_value(args, i, name, inline)?
+                let n = try { std.num.parse_u64(v)? } catch {
+                    std.Malformed { .. } => fail CliError { message: "invalid --iterations value: $v" },
+                    std.Overflow { .. } => fail CliError { message: "overflow in --iterations value: $v" },
+                }
+                opts.iterations = .Some(n)
+                i = next
+            } else if name == "seed" {
+                let (v, next) = take_opt_value(args, i, name, inline)?
+                let n = try { std.num.parse_u64(v)? } catch {
+                    std.Malformed { .. } => fail CliError { message: "invalid --seed value: $v" },
+                    std.Overflow { .. } => fail CliError { message: "overflow in --seed value: $v" },
+                }
+                opts.seed = .Some(n)
+                i = next
+            } else if name == "limit" {
+                let (v, next) = take_opt_value(args, i, name, inline)?
+                let n = try { std.num.parse_u64(v)? } catch {
+                    std.Malformed { .. } => fail CliError { message: "invalid --limit value: $v" },
+                    std.Overflow { .. } => fail CliError { message: "overflow in --limit value: $v" },
+                }
+                opts.limit = .Some(n)
+                i = next
+            } else {
+                fail CliError { message: "unknown flag: --$name" }
+            }
+        } else {
+            if command is .None {
+                command = .Some(arg.clone())
+            } else {
+                positionals.push(arg.clone())
+            }
+            i = i + 1u64
+        }
+    }
+
+    let final_cmd = match command {
+        .Some(c) => c,
+        .None => "help",
+    }
+    ParsedArgs { command: final_cmd, positionals: positionals, options: opts }
+}
+
+test "parse_args handles commands and flags" {
+    let args = Vec.new<str>()
+    args.push("analyze")
+    args.push("--json")
+    args.push("--cwd")
+    args.push("demo")
+    args.push(".")
+    let p = parse_args(args)?
+    assert p.command == "analyze"
+    assert p.options.json
+    assert p.options.cwd == "demo"
+    assert p.positionals.len() == 1u64
+}

@@ -1,0 +1,48 @@
+namespace bloodport.tests.process_test
+
+test "Captured.diagnostic formats stdout and stderr" {
+    let both = bloodport.process.Captured {
+        code: 1,
+        ok: false,
+        stdout: "out line\n",
+        stderr: "err line\n",
+        timed_out: false,
+        elapsed_ms: 5u64,
+    }
+    assert both.diagnostic() == "out line\nerr line"
+
+    let only_err = bloodport.process.Captured {
+        code: 2,
+        ok: false,
+        stdout: "  ",
+        stderr: "boom\n",
+        timed_out: false,
+        elapsed_ms: 1u64,
+    }
+    assert only_err.diagnostic() == "boom"
+
+    let only_out = bloodport.process.Captured {
+        code: 0,
+        ok: true,
+        stdout: "hello\n",
+        stderr: "",
+        timed_out: false,
+        elapsed_ms: 1u64,
+    }
+    assert only_out.diagnostic() == "hello"
+
+    let empty = bloodport.process.Captured {
+        code: 7,
+        ok: false,
+        stdout: "",
+        stderr: "",
+        timed_out: false,
+        elapsed_ms: 0u64,
+    }
+    assert empty.diagnostic() == "process exited with status 7"
+}
+
+test "first_line trims and handles empty text" {
+    assert bloodport.process.first_line("") == ""
+    assert bloodport.process.first_line("  v1.2.3  \nmore lines") == "v1.2.3"
+}

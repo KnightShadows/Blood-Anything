@@ -1,0 +1,154 @@
+namespace bloodport.sha256
+
+fn k_const(i: u64) -> u32 {
+    match i {
+        0 => 0x428a2f98u32,  1 => 0x71374491u32,  2 => 0xb5c0fbcfu32,  3 => 0xe9b5dba5u32,
+        4 => 0x3956c25bu32,  5 => 0x59f111f1u32,  6 => 0x923f82a4u32,  7 => 0xab1c5ed5u32,
+        8 => 0xd807aa98u32,  9 => 0x12835b01u32, 10 => 0x243185beu32, 11 => 0x550c7dc3u32,
+        12 => 0x72be5d74u32, 13 => 0x80deb1feu32, 14 => 0x9bdc06a7u32, 15 => 0xc19bf174u32,
+        16 => 0xe49b69c1u32, 17 => 0xefbe4786u32, 18 => 0x0fc19dc6u32, 19 => 0x240ca1ccu32,
+        20 => 0x2de92c6fu32, 21 => 0x4a7484aau32, 22 => 0x5cb0a9dcu32, 23 => 0x76f988dau32,
+        24 => 0x983e5152u32, 25 => 0xa831c66du32, 26 => 0xb00327c8u32, 27 => 0xbf597fc7u32,
+        28 => 0xc6e00bf3u32, 29 => 0xd5a79147u32, 30 => 0x06ca6351u32, 31 => 0x14292967u32,
+        32 => 0x27b70a85u32, 33 => 0x2e1b2138u32, 34 => 0x4d2c6dfcu32, 35 => 0x53380d13u32,
+        36 => 0x650a7354u32, 37 => 0x766a0abbu32, 38 => 0x81c2c92eu32, 39 => 0x92722c85u32,
+        40 => 0xa2bfe8a1u32, 41 => 0xa81a664bu32, 42 => 0xc24b8b70u32, 43 => 0xc76c51a3u32,
+        44 => 0xd192e819u32, 45 => 0xd6990624u32, 46 => 0xf40e3585u32, 47 => 0x106aa070u32,
+        48 => 0x19a4c116u32, 49 => 0x1e376c08u32, 50 => 0x2748774cu32, 51 => 0x34b0bcb5u32,
+        52 => 0x391c0cb3u32, 53 => 0x4ed8aa4au32, 54 => 0x5b9cca4fu32, 55 => 0x682e6ff3u32,
+        56 => 0x748f82eeu32, 57 => 0x78a5636fu32, 58 => 0x84c87814u32, 59 => 0x8cc70208u32,
+        60 => 0x90befffau32, 61 => 0xa4506cebu32, 62 => 0xbef9a3f7u32, _ => 0xc67178f2u32,
+    }
+}
+
+@overflow(wrap)
+fn rotr32(x: u32, n: u32) -> u32 {
+    (x >> n) | (x << (32u32 - n))
+}
+
+@overflow(wrap)
+fn wrap_add(a: u32, b: u32) -> u32 {
+    a + b
+}
+
+@overflow(wrap)
+fn wrap_mul_u64(a: u64, b: u64) -> u64 {
+    a * b
+}
+
+fn hex_nibble(n: u32) -> u8 {
+    let v = (n & 0xfu32).to_u8()
+    if v < 10u8 { 48u8 + v } else { 87u8 + v }
+}
+
+fn push_hex_u32(mut out: std.bytes.Bytes, word: u32) {
+    out.push_byte(hex_nibble(word >> 28u32))
+    out.push_byte(hex_nibble(word >> 24u32))
+    out.push_byte(hex_nibble(word >> 20u32))
+    out.push_byte(hex_nibble(word >> 16u32))
+    out.push_byte(hex_nibble(word >> 12u32))
+    out.push_byte(hex_nibble(word >> 8u32))
+    out.push_byte(hex_nibble(word >> 4u32))
+    out.push_byte(hex_nibble(word))
+}
+
+pub fn sha256_hex(data: [u8]) -> str {
+    let h0: u32 = 0x6a09e667u32
+    let h1: u32 = 0xbb67ae85u32
+    let h2: u32 = 0x3c6ef372u32
+    let h3: u32 = 0xa54ff53au32
+    let h4: u32 = 0x510e527fu32
+    let h5: u32 = 0x9b05688cu32
+    let h6: u32 = 0x1f83d9abu32
+    let h7: u32 = 0x5be0cd19u32
+
+    let bit_len = wrap_mul_u64(data.len(), 8u64)
+    let padded = std.bytes.Bytes.with_capacity(data.len() + 72u64)
+    padded.push_bytes(data)
+    padded.push_byte(0x80u8)
+    while padded.len() % 64u64 != 56u64 {
+        padded.push_byte(0u8)
+    }
+    padded.push_u64_be(bit_len)
+
+    let pbytes = padded.view_of()
+    let blocks = pbytes.len() / 64u64
+    let w = Vec.filled<u32>(64u64, 0u32)
+
+    for bi in 0..blocks {
+        let base = bi * 64u64
+        for idx in 0..16u64 {
+            let off = base + idx * 4u64
+            let b0 = pbytes[off].to_u32() << 24u32
+            let b1 = pbytes[off + 1u64].to_u32() << 16u32
+            let b2 = pbytes[off + 2u64].to_u32() << 8u32
+            let b3 = pbytes[off + 3u64].to_u32()
+            w[idx] = b0 | b1 | b2 | b3
+        }
+        for idx in 16..64u64 {
+            let w15 = w[idx - 15u64]
+            let s0 = rotr32(w15, 7u32) ^ rotr32(w15, 18u32) ^ (w15 >> 3u32)
+            let w2 = w[idx - 2u64]
+            let s1 = rotr32(w2, 17u32) ^ rotr32(w2, 19u32) ^ (w2 >> 10u32)
+            w[idx] = wrap_add(wrap_add(w[idx - 16u64], s0), wrap_add(w[idx - 7u64], s1))
+        }
+
+        let a = h0
+        let b = h1
+        let c = h2
+        let d = h3
+        let e = h4
+        let f = h5
+        let g = h6
+        let hh = h7
+
+        for idx in 0..64u64 {
+            let s1 = rotr32(e, 6u32) ^ rotr32(e, 11u32) ^ rotr32(e, 25u32)
+            let ch = (e & f) ^ ((e ^ 0xffffffffu32) & g)
+            let t1 = wrap_add(wrap_add(hh, s1), wrap_add(ch, wrap_add(k_const(idx), w[idx])))
+            let s0 = rotr32(a, 2u32) ^ rotr32(a, 13u32) ^ rotr32(a, 22u32)
+            let maj = (a & b) ^ (a & c) ^ (b & c)
+            let t2 = wrap_add(s0, maj)
+
+            hh = g
+            g = f
+            f = e
+            e = wrap_add(d, t1)
+            d = c
+            c = b
+            b = a
+            a = wrap_add(t1, t2)
+        }
+
+        h0 = wrap_add(h0, a)
+        h1 = wrap_add(h1, b)
+        h2 = wrap_add(h2, c)
+        h3 = wrap_add(h3, d)
+        h4 = wrap_add(h4, e)
+        h5 = wrap_add(h5, f)
+        h6 = wrap_add(h6, g)
+        h7 = wrap_add(h7, hh)
+    }
+
+    let out = std.bytes.Bytes.with_capacity(64u64)
+    push_hex_u32(mut out, h0)
+    push_hex_u32(mut out, h1)
+    push_hex_u32(mut out, h2)
+    push_hex_u32(mut out, h3)
+    push_hex_u32(mut out, h4)
+    push_hex_u32(mut out, h5)
+    push_hex_u32(mut out, h6)
+    push_hex_u32(mut out, h7)
+    out.to_str() ?? ""
+}
+
+pub fn sha256_str(s: str) -> str {
+    let b = std.bytes.of_str(s)
+    sha256_hex(b.view_of())
+}
+
+test "sha256 known vectors" {
+    assert sha256_str("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    assert sha256_str("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert sha256_str("hello world") == "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+}
