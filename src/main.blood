@@ -129,11 +129,11 @@ fn dispatch(raw_args: Vec<str>) -> bool needs { std.sys.Stdio, std.sys.Fs, std.s
         ok
     } else if cmd == "enable" {
         let unit = require_unit(pos, "enable")?
-        write_out("Cutover enabled for unit '$unit'. Run `bloodport disable $unit` to revert.\n")
+        write_out(bloodport.workflow.cmd_set_cutover(opts, unit, true)?)
         true
     } else if cmd == "disable" {
         let unit = require_unit(pos, "disable")?
-        write_out("Cutover disabled for unit '$unit'.\n")
+        write_out(bloodport.workflow.cmd_set_cutover(opts, unit, false)?)
         true
     } else {
         fail bloodport.cli.CliError { message: "unknown command '$cmd'. Run `bloodport help` for usage." }

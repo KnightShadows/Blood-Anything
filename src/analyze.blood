@@ -149,7 +149,11 @@ fn compute_score(lines: u64, effects: str, risk_count: u64) -> u64 {
 }
 
 pub fn analyze_repo(root: str) -> AnalysisReport needs { std.sys.Fs } {
-    let files = bloodport.fs_util.collect_files(root, 2000u64)
+    analyze_repo_with_limit(root, 2000u64)
+}
+
+pub fn analyze_repo_with_limit(root: str, limit: u64) -> AnalysisReport needs { std.sys.Fs } {
+    let files = bloodport.fs_util.collect_files(root, limit)
     let candidates = Vec.new<FileCandidate>()
     let risks = Vec.new<RiskFinding>()
     let total_lines: u64 = 0u64

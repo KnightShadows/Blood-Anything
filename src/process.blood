@@ -23,15 +23,7 @@ pub fn Captured.diagnostic(c: Captured) -> str {
     }
 }
 
-pub fn run_program(program: str, args: Vec<str>, cwd: str) -> Captured needs { std.sys.Process } fails { std.sys.IoError } {
-    let cmd = std.sys.command(program)
-    if !cwd.is_empty() && cwd != "." {
-        std.sys.in_dir(mut cmd, cwd)
-    }
-    for a in args {
-        std.sys.arg(mut cmd, a)
-    }
-    let out = std.sys.Process.run_status(cmd)?
+fn captured_from_output(move out: std.sys.Output) -> Captured {
     let code: i32 = match out.status {
         .Code { code: c } => c.to_i32(),
         .Signal { number: n } => 0 - n.to_i32(),
@@ -45,6 +37,36 @@ pub fn run_program(program: str, args: Vec<str>, cwd: str) -> Captured needs { s
         timed_out: out.timed_out,
         elapsed_ms: out.elapsed_ms,
     }
+}
+
+pub fn run_program(program: str, args: Vec<str>, cwd: str) -> Captured needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    if !cwd.is_empty() && cwd != "." {
+        std.sys.in_dir(mut cmd, cwd)
+    }
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    let out = std.sys.Process.run_status(cmd)?
+    captured_from_output(move out)
+}
+
+pub fn run_program_with_input(program: str, args: Vec<str>, cwd: str, stdin_text: str) -> Captured needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    if !cwd.is_empty() && cwd != "." {
+        std.sys.in_dir(mut cmd, cwd)
+    }
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    let child = std.sys.spawn_stdin(cmd)?
+    if !stdin_text.is_empty() {
+        let ib = std.bytes.of_str(stdin_text)
+        child.write_all(ib.view_of()) ?? ()
+    }
+    child.close_stdin()
+    let out = child.close()?
+    captured_from_output(move out)
 }
 
 pub fn run_shell(command_line: str, cwd: str) -> Captured needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
@@ -61,19 +83,30 @@ pub fn run_shell(command_line: str, cwd: str) -> Captured needs { std.sys.Proces
         std.sys.in_dir(mut cmd, cwd)
     }
     let out = std.sys.Process.run_status(cmd)?
-    let code: i32 = match out.status {
-        .Code { code: c } => c.to_i32(),
-        .Signal { number: n } => 0 - n.to_i32(),
-        .Unknown => -1,
+    captured_from_output(move out)
+}
+
+pub fn run_shell_with_input(command_line: str, cwd: str, stdin_text: str) -> Captured needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let comspec = std.sys.Env.var("COMSPEC") ?? ""
+    let cmd = if !comspec.is_empty() {
+        std.sys.Command.win_shell(comspec, command_line)
+    } else {
+        let c = std.sys.command("sh")
+        std.sys.arg(mut c, "-c")
+        std.sys.arg(mut c, command_line)
+        c
     }
-    Captured {
-        code: code,
-        ok: code == 0 && !out.timed_out,
-        stdout: out.stdout,
-        stderr: out.stderr,
-        timed_out: out.timed_out,
-        elapsed_ms: out.elapsed_ms,
+    if !cwd.is_empty() && cwd != "." {
+        std.sys.in_dir(mut cmd, cwd)
     }
+    let child = std.sys.spawn_stdin(cmd)?
+    if !stdin_text.is_empty() {
+        let ib = std.bytes.of_str(stdin_text)
+        child.write_all(ib.view_of()) ?? ()
+    }
+    child.close_stdin()
+    let out = child.close()?
+    captured_from_output(move out)
 }
 
 pub fn first_line(s: str) -> str {

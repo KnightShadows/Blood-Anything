@@ -6,58 +6,240 @@ fn respond(id_raw: str, result_json: str) needs { std.sys.Stdio } {
     std.sys.Stdio.write_out(b.view_of()) ?? ()
 }
 
+fn respond_error(id_raw: str, code: i32, message: str) needs { std.sys.Stdio } {
+    let msg = bloodport.json_util.quote(message)
+    let line = "{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"error\":{\"code\":$code,\"message\":$msg}}\n"
+    let b = std.bytes.of_str(line)
+    std.sys.Stdio.write_out(b.view_of()) ?? ()
+}
+
+fn respond_text(id_raw: str, text: str, is_error: bool) needs { std.sys.Stdio } {
+    let q = bloodport.json_util.quote(text)
+    let err_s = if is_error { "true" } else { "false" }
+    respond(id_raw, "{\"content\":[{\"type\":\"text\",\"text\":$q}],\"isError\":$err_s}")
+}
+
 fn tools_list_json() -> str {
     let b = std.bytes.Bytes.new()
     b.push_str("{\"tools\":[")
-    b.push_str("{\"name\":\"blood_languages\",\"description\":\"List supported source languages\"},")
-    b.push_str("{\"name\":\"blood_doctor\",\"description\":\"Check blood compiler and local toolchains\"},")
-    b.push_str("{\"name\":\"blood_analyze\",\"description\":\"Analyze a repository and rank migration candidates\"},")
-    b.push_str("{\"name\":\"blood_bridge\",\"description\":\"Scaffold a Blood unit package\"},")
-    b.push_str("{\"name\":\"blood_record\",\"description\":\"Record baseline cases for a unit\"},")
-    b.push_str("{\"name\":\"blood_build\",\"description\":\"Compile a Blood unit with blood build\"},")
-    b.push_str("{\"name\":\"blood_diff\",\"description\":\"Verify a Blood unit against recorded cases\"},")
-    b.push_str("{\"name\":\"blood_gate\",\"description\":\"Run definition-of-done gate checks\"},")
-    b.push_str("{\"name\":\"blood_map\",\"description\":\"List scaffolded Blood units\"},")
-    b.push_str("{\"name\":\"blood_report\",\"description\":\"Generate REPORT.md for a unit\"}")
+    b.push_str("{\"name\":\"blood_languages\",\"description\":\"List supported source languages\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},")
+    b.push_str("{\"name\":\"blood_doctor\",\"description\":\"Check blood compiler and local toolchains\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},")
+    b.push_str("{\"name\":\"blood_analyze\",\"description\":\"Analyze a repository and rank migration candidates\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}},")
+    b.push_str("{\"name\":\"blood_bridge\",\"description\":\"Scaffold a Blood unit package\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"unit\":{\"type\":\"string\"},\"effects\":{\"type\":\"string\"}},\"required\":[\"unit\"]}},")
+    b.push_str("{\"name\":\"blood_record\",\"description\":\"Record baseline cases for a unit\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"unit\":{\"type\":\"string\"},\"cmd\":{\"type\":\"string\"}},\"required\":[\"unit\"]}},")
+    b.push_str("{\"name\":\"blood_build\",\"description\":\"Compile a Blood unit with blood build\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"unit\":{\"type\":\"string\"}},\"required\":[\"unit\"]}},")
+    b.push_str("{\"name\":\"blood_diff\",\"description\":\"Verify a Blood unit against recorded cases\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"unit\":{\"type\":\"string\"}},\"required\":[\"unit\"]}},")
+    b.push_str("{\"name\":\"blood_gate\",\"description\":\"Run definition-of-done gate checks\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"unit\":{\"type\":\"string\"}},\"required\":[\"unit\"]}},")
+    b.push_str("{\"name\":\"blood_map\",\"description\":\"List scaffolded Blood units\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},")
+    b.push_str("{\"name\":\"blood_report\",\"description\":\"Generate REPORT.md for a unit\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"unit\":{\"type\":\"string\"}},\"required\":[\"unit\"]}}")
     b.push_str("]}")
     b.to_str() ?? "{}"
 }
 
+fn json_raw_id(cur: std.json.Cursor) -> Option<str> {
+    let id_opt = try { cur.opt_field("id")? } catch {
+        std.json.Bad { .. } => return .None,
+    }
+    let id_cur = match id_opt {
+        .Some(c) => c,
+        .None => return .None,
+    }
+    let raw = try { id_cur.raw()? } catch {
+        std.json.Bad { .. } => return .None,
+    }
+    let s = try { std.text.from_utf8_slice(raw)? } catch {
+        std.Malformed { .. } => return .None,
+    }
+    .Some(s)
+}
+
+fn opt_str_field(cur: std.json.Cursor, key: str) -> Option<str> {
+    try { cur.opt_str(key)? } catch {
+        std.json.Bad { .. } => .None,
+    }
+}
+
+fn handle_tool_call(id_raw: str, params_cur: std.json.Cursor) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let name = match opt_str_field(params_cur, "name") {
+        .Some(n) => n,
+        .None => {
+            respond_error(id_raw, -32602, "missing tool name")
+            return
+        },
+    }
+    let args_cur = match (try { params_cur.opt_field("arguments")? } catch {
+        std.json.Bad { .. } => .None,
+    }) {
+        .Some(c) => c,
+        .None => std.json.Cursor.new(std.bytes.of_str("{}").view_of()),
+    }
+
+    if name == "blood_languages" {
+        respond_text(id_raw, bloodport.lang.list_human(), false)
+    } else if name == "blood_doctor" {
+        respond_text(id_raw, bloodport.workflow.cmd_doctor(bloodport.cli.Options {}), false)
+    } else if name == "blood_analyze" {
+        let target = opt_str_field(args_cur, "path") ?? "."
+        respond_text(id_raw, bloodport.workflow.cmd_analyze(bloodport.cli.Options {}, target), false)
+    } else if name == "blood_map" {
+        respond_text(id_raw, bloodport.workflow.cmd_map(bloodport.cli.Options {}), false)
+    } else if name == "blood_bridge" {
+        let unit = opt_str_field(args_cur, "unit") ?? ""
+        if unit.is_empty() {
+            respond_error(id_raw, -32602, "missing required argument: unit")
+            return
+        }
+        let opts = bloodport.cli.Options { effects: opt_str_field(args_cur, "effects") }
+        let out = try { bloodport.workflow.cmd_bridge(opts, unit)? } catch {
+            std.sys.IoError { path, kind } => {
+                respond_text(id_raw, "io error ($path): $kind", true)
+                return
+            },
+        }
+        respond_text(id_raw, out, false)
+    } else if name == "blood_record" {
+        let unit = opt_str_field(args_cur, "unit") ?? ""
+        if unit.is_empty() {
+            respond_error(id_raw, -32602, "missing required argument: unit")
+            return
+        }
+        let opts = bloodport.cli.Options { cmd: opt_str_field(args_cur, "cmd") }
+        let out = try { bloodport.workflow.cmd_record(opts, unit)? } catch {
+            std.sys.IoError { path, kind } => {
+                respond_text(id_raw, "io error ($path): $kind", true)
+                return
+            },
+        }
+        respond_text(id_raw, out, false)
+    } else if name == "blood_build" {
+        let unit = opt_str_field(args_cur, "unit") ?? ""
+        if unit.is_empty() {
+            respond_error(id_raw, -32602, "missing required argument: unit")
+            return
+        }
+        let (ok, out) = try { bloodport.workflow.cmd_build(bloodport.cli.Options {}, unit)? } catch {
+            std.sys.IoError { path, kind } => {
+                respond_text(id_raw, "io error ($path): $kind", true)
+                return
+            },
+        }
+        respond_text(id_raw, out, !ok)
+    } else if name == "blood_diff" {
+        let unit = opt_str_field(args_cur, "unit") ?? ""
+        if unit.is_empty() {
+            respond_error(id_raw, -32602, "missing required argument: unit")
+            return
+        }
+        let (ok, out) = bloodport.workflow.cmd_diff(bloodport.cli.Options {}, unit)
+        respond_text(id_raw, out, !ok)
+    } else if name == "blood_gate" {
+        let unit = opt_str_field(args_cur, "unit") ?? ""
+        if unit.is_empty() {
+            respond_error(id_raw, -32602, "missing required argument: unit")
+            return
+        }
+        let (ok, out) = bloodport.workflow.cmd_gate(bloodport.cli.Options {}, unit)
+        respond_text(id_raw, out, !ok)
+    } else if name == "blood_report" {
+        let unit = opt_str_field(args_cur, "unit") ?? ""
+        if unit.is_empty() {
+            respond_error(id_raw, -32602, "missing required argument: unit")
+            return
+        }
+        let out = try { bloodport.workflow.cmd_report(bloodport.cli.Options {}, unit)? } catch {
+            std.sys.IoError { path, kind } => {
+                respond_text(id_raw, "io error ($path): $kind", true)
+                return
+            },
+        }
+        respond_text(id_raw, out, false)
+    } else {
+        respond_error(id_raw, -32601, "unknown tool: $name")
+    }
+}
+
+fn handle_line(line: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let trimmed = line.trim()
+    if trimmed.is_empty() {
+        return
+    }
+    let lb = std.bytes.of_str(trimmed)
+    let cur = std.json.Cursor.new(lb.view_of())
+    let id_opt = json_raw_id(cur)
+    let method = match opt_str_field(cur, "method") {
+        .Some(m) => m,
+        .None => {
+            match id_opt {
+                .Some(id_raw) => respond_error(id_raw, -32600, "invalid JSON-RPC request: missing method"),
+                .None => (),
+            }
+            return
+        },
+    }
+
+    let id_raw = match id_opt {
+        .Some(i) => i,
+        .None => return,
+    }
+
+    if method == "initialize" {
+        respond(id_raw, "{\"protocolVersion\":\"2024-11-05\",\"serverInfo\":{\"name\":\"bloodport\",\"version\":\"${bloodport.cli.VERSION}\"},\"capabilities\":{\"tools\":{}}}")
+    } else if method == "tools/list" {
+        respond(id_raw, tools_list_json())
+    } else if method == "ping" {
+        respond(id_raw, "{}")
+    } else if method == "tools/call" {
+        let params_opt = try { cur.opt_field("params")? } catch {
+            std.json.Bad { .. } => .None,
+        }
+        match params_opt {
+            .Some(params_cur) => handle_tool_call(id_raw, params_cur),
+            .None => respond_error(id_raw, -32602, "missing params for tools/call"),
+        }
+    } else {
+        respond_error(id_raw, -32601, "method not found: $method")
+    }
+}
+
 pub fn run_mcp_stdio() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
-    let buf = std.bytes.Bytes.new()
+    let pending = std.bytes.Bytes.new()
+    let chunk = std.bytes.Bytes.with_capacity(4096u64)
+
     while true {
-        let n = std.sys.Stdio.read_in(mut buf) ?? 0u64
+        chunk.clear()
+        let n = std.sys.Stdio.read_in(mut chunk) ?? 0u64
         if n == 0u64 {
+            if !pending.is_empty() {
+                let tail = pending.to_str() ?? ""
+                handle_line(tail)
+            }
             break
         }
-    }
-    let text = buf.to_str() ?? ""
-    for line in text.lines() {
-        let trimmed = line.trim()
-        if trimmed.is_empty() {
-            continue
-        }
-        if trimmed.contains("\"method\":\"initialize\"") {
-            respond("1", "{\"protocolVersion\":\"2024-11-05\",\"serverInfo\":{\"name\":\"bloodport\",\"version\":\"${bloodport.cli.VERSION}\"},\"capabilities\":{\"tools\":{}}}")
-        } else if trimmed.contains("\"method\":\"tools/list\"") {
-            respond("2", tools_list_json())
-        } else if trimmed.contains("\"method\":\"ping\"") {
-            respond("3", "{}")
-        } else if trimmed.contains("\"name\":\"blood_languages\"") {
-            let txt = bloodport.json_util.quote(bloodport.lang.list_human())
-            respond("4", "{\"content\":[{\"type\":\"text\",\"text\":$txt}]}")
-        } else if trimmed.contains("\"name\":\"blood_doctor\"") {
-            let opts = bloodport.cli.Options {}
-            let txt = bloodport.json_util.quote(bloodport.workflow.cmd_doctor(opts))
-            respond("4", "{\"content\":[{\"type\":\"text\",\"text\":$txt}]}")
-        } else if trimmed.contains("\"name\":\"blood_analyze\"") {
-            let opts = bloodport.cli.Options {}
-            let txt = bloodport.json_util.quote(bloodport.workflow.cmd_analyze(opts, "."))
-            respond("4", "{\"content\":[{\"type\":\"text\",\"text\":$txt}]}")
-        } else if trimmed.contains("\"name\":\"blood_map\"") {
-            let opts = bloodport.cli.Options {}
-            let txt = bloodport.json_util.quote(bloodport.workflow.cmd_map(opts))
-            respond("4", "{\"content\":[{\"type\":\"text\",\"text\":$txt}]}")
+        pending.push_bytes(chunk.view_of())
+
+        loop {
+            let view = pending.view_of()
+            let nl_opt: Option<u64> = .None
+            for i in 0..view.len() {
+                if view[i] == 10u8 {
+                    nl_opt = .Some(i)
+                    break
+                }
+            }
+            let nl = match nl_opt {
+                .Some(idx) => idx,
+                .None => break,
+            }
+            let line_str = try { std.text.from_utf8_slice(view[0..nl])? } catch {
+                std.Malformed { .. } => "",
+            }
+            let rem_start = nl + 1u64
+            let rem = std.bytes.Bytes.with_capacity(view.len() - rem_start)
+            if rem_start < view.len() {
+                rem.push_bytes(view[rem_start..view.len()])
+            }
+            pending = rem
+            handle_line(line_str)
         }
     }
 }

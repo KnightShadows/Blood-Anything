@@ -52,7 +52,8 @@ pub fn cmd_verifier(opts: bloodport.cli.Options) -> str needs { std.sys.Env, std
 }
 
 pub fn cmd_analyze(opts: bloodport.cli.Options, target: str) -> str needs { std.sys.Fs, std.sys.Clock } {
-    let report = bloodport.analyze.analyze_repo(target)
+    let limit = opts.limit ?? 2000u64
+    let report = bloodport.analyze.analyze_repo_with_limit(target, limit)
     write_audit_quiet(opts.cwd, "analyze", .None, "ok", "files=${report.total_files}")
     if opts.json {
         bloodport.analyze.format_json(report)
@@ -80,11 +81,32 @@ pub fn cmd_record(opts: bloodport.cli.Options, unit: str) -> str needs { std.sys
     let added: u64 = 0u64
 
     let cmd = opts.cmd ?? ""
-    if !cmd.is_empty() && !opts.no_edge_cases {
+    let cases_file = opts.cases_file ?? ""
+    if !cases_file.is_empty() {
+        let imported = bloodport.cases.load_cases(cases_file)
+        for i in 0..imported.len() {
+            let rec = imported[i]
+            if !cmd.is_empty() {
+                let res = try { bloodport.process.run_shell_with_input(cmd, opts.cwd, rec.input)? } catch {
+                    std.sys.IoError { .. } => continue,
+                }
+                existing.push(bloodport.cases.CaseRecord {
+                    id: rec.id.clone(),
+                    input: rec.input.clone(),
+                    stdout: res.stdout,
+                    stderr: res.stderr,
+                    exit_code: res.code,
+                })
+            } else {
+                existing.push(rec.clone())
+            }
+            added = added + 1u64
+        }
+    } else if !cmd.is_empty() && !opts.no_edge_cases {
         let inputs = bloodport.cases.default_edge_inputs()
         for i in 0..inputs.len() {
             let inp = inputs[i]
-            let res = try { bloodport.process.run_shell(cmd, opts.cwd)? } catch {
+            let res = try { bloodport.process.run_shell_with_input(cmd, opts.cwd, inp)? } catch {
                 std.sys.IoError { .. } => continue,
             }
             let rec = bloodport.cases.CaseRecord {
@@ -158,16 +180,51 @@ pub fn cmd_diff(opts: bloodport.cli.Options, unit: str) -> (bool, str) needs { s
     if !bloodport.fs_util.exists(bin) {
         return (false, "Binary not found for '$safe' ($bin). Run `bloodport build $safe` first.\n")
     }
-    let passed = items.len()
-    let check_res = try { bloodport.blood_cli.test_unit(opts.cwd, safe)? } catch {
-        std.sys.IoError { .. } => return (false, "Failed to run unit tests for '$safe'\n"),
+
+    let total = items.len()
+    let passed: u64 = 0u64
+    let failed: u64 = 0u64
+    let report = std.bytes.Bytes.new()
+    let shown: u64 = 0u64
+
+    for i in 0..total {
+        let rec = items[i]
+        let res = try { bloodport.process.run_program_with_input(bin, Vec.new<str>(), opts.cwd, rec.input)? } catch {
+            std.sys.IoError { path, kind } => {
+                failed = failed + 1u64
+                if opts.all || shown < 5u64 {
+                    report.push_str("  [fail] ${rec.id}: io error ($path): $kind\n")
+                    shown = shown + 1u64
+                }
+                continue
+            },
+        }
+        let ok_case = res.code == rec.exit_code && res.stdout == rec.stdout && res.stderr == rec.stderr
+        if ok_case {
+            passed = passed + 1u64
+        } else {
+            failed = failed + 1u64
+            if opts.all || shown < 5u64 {
+                report.push_str("  [fail] ${rec.id}: exit ${res.code} (expected ${rec.exit_code})\n")
+                if res.stdout != rec.stdout {
+                    report.push_str("    stdout got     : ${bloodport.json_util.quote(res.stdout)}\n")
+                    report.push_str("    stdout expected: ${bloodport.json_util.quote(rec.stdout)}\n")
+                }
+                if res.stderr != rec.stderr {
+                    report.push_str("    stderr got     : ${bloodport.json_util.quote(res.stderr)}\n")
+                    report.push_str("    stderr expected: ${bloodport.json_util.quote(rec.stderr)}\n")
+                }
+                shown = shown + 1u64
+            }
+        }
     }
-    let ok = check_res.ok
-    write_audit_quiet(opts.cwd, "diff", .Some(safe.clone()), if ok { "pass" } else { "fail" }, "cases=$passed")
+
+    let ok = failed == 0u64
+    write_audit_quiet(opts.cwd, "diff", .Some(safe.clone()), if ok { "pass" } else { "fail" }, "passed=$passed failed=$failed total=$total")
     if ok {
-        (true, "DIFF PASS: '$safe' verified against $passed recorded case(s) and native unit tests.\n")
+        (true, "DIFF PASS: '$safe' matched $passed/$total recorded case(s).\n")
     } else {
-        (false, "DIFF FAIL: '$safe' failed verification:\n${check_res.diagnostic()}\n")
+        (false, "DIFF FAIL: '$safe' matched $passed/$total ($failed failed):\n${report.to_str() ?? ""}")
     }
 }
 
@@ -177,21 +234,37 @@ pub fn cmd_gate(opts: bloodport.cli.Options, unit: str) -> (bool, str) needs { s
     let pkg_ok = bloodport.fs_util.exists(bloodport.fs_util.join_path(dir, "package.blood"))
     let port_ok = bloodport.fs_util.exists(bloodport.fs_util.join_path(dir, "src/port.blood"))
     let cases_ok = !bloodport.cases.load_cases(bloodport.cases.cases_path(opts.cwd, safe)).is_empty()
+    let bin_ok = bloodport.fs_util.exists(bloodport.blood_cli.unit_binary_path(opts.cwd, safe))
     let check_ok = match try { bloodport.blood_cli.check_unit(opts.cwd, safe)? } catch {
         std.sys.IoError { .. } => return (false, "GATE FAIL: could not invoke blood check for '$safe'\n"),
     } {
         r => r.ok,
     }
-    let all_ok = pkg_ok && port_ok && cases_ok && check_ok
-    write_audit_quiet(opts.cwd, "gate", .Some(safe.clone()), if all_ok { "pass" } else { "fail" }, "pkg=$pkg_ok port=$port_ok cases=$cases_ok check=$check_ok")
+    let all_ok = pkg_ok && port_ok && cases_ok && bin_ok && check_ok
+    write_audit_quiet(opts.cwd, "gate", .Some(safe.clone()), if all_ok { "pass" } else { "fail" }, "pkg=$pkg_ok port=$port_ok cases=$cases_ok bin=$bin_ok check=$check_ok")
 
     let b = std.bytes.Bytes.new()
     b.push_str("# Gate: $safe — ${if all_ok { "PASS" } else { "FAIL" }}\n")
     b.push_str("  package.blood : ${if pkg_ok { "ok" } else { "missing" }}\n")
     b.push_str("  src/port.blood: ${if port_ok { "ok" } else { "missing" }}\n")
     b.push_str("  cases.jsonl   : ${if cases_ok { "ok" } else { "empty" }}\n")
+    b.push_str("  binary        : ${if bin_ok { "ok" } else { "missing" }}\n")
     b.push_str("  blood check   : ${if check_ok { "ok" } else { "failed" }}\n")
     (all_ok, b.to_str() ?? "")
+}
+
+pub fn cmd_set_cutover(opts: bloodport.cli.Options, unit: str, enabled: bool) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let safe = bloodport.fs_util.safe_unit_name(unit)
+    let dir = bloodport.blood_cli.unit_dir(opts.cwd, safe)
+    let path = bloodport.fs_util.join_path(dir, "cutover.json")
+    let state = "{\"unit\":${bloodport.json_util.quote(safe)},\"enabled\":${bloodport.json_util.bool_str(enabled)}}\n"
+    bloodport.fs_util.write_text(path, state)?
+    write_audit_quiet(opts.cwd, if enabled { "enable" } else { "disable" }, .Some(safe.clone()), "ok", path.clone())
+    if enabled {
+        "Cutover enabled for unit '$safe' ($path). Run `bloodport disable $safe` to revert.\n"
+    } else {
+        "Cutover disabled for unit '$safe' ($path).\n"
+    }
 }
 
 pub fn cmd_report(opts: bloodport.cli.Options, unit: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
