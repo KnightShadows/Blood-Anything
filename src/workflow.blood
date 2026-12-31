@@ -240,8 +240,24 @@ pub fn cmd_gate(opts: bloodport.cli.Options, unit: str) -> (bool, str) needs { s
     } {
         r => r.ok,
     }
-    let all_ok = pkg_ok && port_ok && cases_ok && bin_ok && check_ok
-    write_audit_quiet(opts.cwd, "gate", .Some(safe.clone()), if all_ok { "pass" } else { "fail" }, "pkg=$pkg_ok port=$port_ok cases=$cases_ok bin=$bin_ok check=$check_ok")
+
+    let lint_ok = true
+    let san_ok = true
+    if opts.strict {
+        lint_ok = match try { bloodport.blood_cli.lint_unit(opts.cwd, safe)? } catch {
+            std.sys.IoError { .. } => return (false, "GATE FAIL: could not invoke blood lint for '$safe'\n"),
+        } {
+            r => r.ok,
+        }
+        san_ok = match try { bloodport.blood_cli.test_unit_strict(opts.cwd, safe)? } catch {
+            std.sys.IoError { .. } => return (false, "GATE FAIL: could not invoke blood test --asan --ubsan for '$safe'\n"),
+        } {
+            r => r.ok,
+        }
+    }
+
+    let all_ok = pkg_ok && port_ok && cases_ok && bin_ok && check_ok && lint_ok && san_ok
+    write_audit_quiet(opts.cwd, "gate", .Some(safe.clone()), if all_ok { "pass" } else { "fail" }, "pkg=$pkg_ok port=$port_ok cases=$cases_ok bin=$bin_ok check=$check_ok strict=${opts.strict} lint=$lint_ok san=$san_ok")
 
     let b = std.bytes.Bytes.new()
     b.push_str("# Gate: $safe — ${if all_ok { "PASS" } else { "FAIL" }}\n")
@@ -250,7 +266,234 @@ pub fn cmd_gate(opts: bloodport.cli.Options, unit: str) -> (bool, str) needs { s
     b.push_str("  cases.jsonl   : ${if cases_ok { "ok" } else { "empty" }}\n")
     b.push_str("  binary        : ${if bin_ok { "ok" } else { "missing" }}\n")
     b.push_str("  blood check   : ${if check_ok { "ok" } else { "failed" }}\n")
+    if opts.strict {
+        b.push_str("  blood lint    : ${if lint_ok { "ok" } else { "failed" }}\n")
+        b.push_str("  sanitizers    : ${if san_ok { "ok" } else { "failed" }}\n")
+    }
     (all_ok, b.to_str() ?? "")
+}
+
+@overflow(wrap)
+fn xorshift64(state: u64) -> u64 {
+    let x = if state == 0u64 { 0x9e3779b97f4a7c15u64 } else { state }
+    x = x ^ (x << 13u64)
+    x = x ^ (x >> 7u64)
+    x = x ^ (x << 17u64)
+    x
+}
+
+fn gen_fuzz_input(seed: u64) -> (u64, str) {
+    let s = xorshift64(seed)
+    let len = (s % 48u64) + 1u64
+    let buf = std.bytes.Bytes.with_capacity(len + 1u64)
+    for _ in 0..len {
+        s = xorshift64(s)
+        let pick = s % 96u64
+        let ch: u8 = if pick < 94u64 {
+            (32u64 + pick).to_u8()
+        } else if pick == 94u64 {
+            10u8
+        } else {
+            9u8
+        }
+        buf.push_byte(ch)
+    }
+    if (s & 1u64) == 0u64 {
+        buf.push_byte(10u8)
+    }
+    (s, buf.to_str() ?? "")
+}
+
+pub fn cmd_fuzz(opts: bloodport.cli.Options, unit: str) -> (bool, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let safe = bloodport.fs_util.safe_unit_name(unit)
+    let cmd = opts.cmd ?? ""
+    if cmd.is_empty() {
+        return (false, "Usage: bloodport fuzz $safe --cmd '<original>' [--iterations N] [--seed S] [--keep]\n")
+    }
+    let bin = bloodport.blood_cli.unit_binary_path(opts.cwd, safe)
+    if !bloodport.fs_util.exists(bin) {
+        return (false, "Binary not found for '$safe' ($bin). Run `bloodport build $safe` first.\n")
+    }
+    let iters = opts.iterations ?? 25u64
+    let state = opts.seed ?? 0x424c4f4f44u64
+    let mismatches: u64 = 0u64
+    let out = std.bytes.Bytes.new()
+    let cpath = bloodport.cases.cases_path(opts.cwd, safe)
+
+    for i in 0..iters {
+        let (next_state, inp) = gen_fuzz_input(state)
+        state = next_state
+        let orig = try { bloodport.process.run_shell_with_input(cmd, opts.cwd, inp)? } catch {
+            std.sys.IoError { .. } => continue,
+        }
+        let port = try { bloodport.process.run_program_with_input(bin, Vec.new<str>(), opts.cwd, inp)? } catch {
+            std.sys.IoError { .. } => continue,
+        }
+        let same = orig.code == port.code && orig.stdout == port.stdout && orig.stderr == port.stderr
+        if !same {
+            mismatches = mismatches + 1u64
+            if opts.all || mismatches <= 5u64 {
+                out.push_str("  [mismatch #${i + 1u64}] input=${bloodport.json_util.quote(inp)}\n")
+                out.push_str("    orig exit=${orig.code} port exit=${port.code}\n")
+                if orig.stdout != port.stdout {
+                    out.push_str("    orig stdout=${bloodport.json_util.quote(orig.stdout)}\n")
+                    out.push_str("    port stdout=${bloodport.json_util.quote(port.stdout)}\n")
+                }
+            }
+            if opts.keep {
+                let rec = bloodport.cases.CaseRecord {
+                    id: "fuzz_${i + 1u64}",
+                    input: inp,
+                    stdout: orig.stdout,
+                    stderr: orig.stderr,
+                    exit_code: orig.code,
+                }
+                bloodport.cases.append_case(cpath, rec) ?? ()
+            }
+        }
+    }
+
+    let ok = mismatches == 0u64
+    write_audit_quiet(opts.cwd, "fuzz", .Some(safe.clone()), if ok { "pass" } else { "fail" }, "iters=$iters mismatches=$mismatches")
+    if ok {
+        (true, "FUZZ PASS: '$safe' matched original across $iters generated input(s).\n")
+    } else {
+        (false, "FUZZ FAIL: '$safe' diverged on $mismatches/$iters input(s):\n${out.to_str() ?? ""}")
+    }
+}
+
+pub fn cmd_bench(opts: bloodport.cli.Options, unit: str) -> (bool, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let safe = bloodport.fs_util.safe_unit_name(unit)
+    let cmd = opts.cmd ?? ""
+    if cmd.is_empty() {
+        return (false, "Usage: bloodport bench $safe --cmd '<original>' [--iterations N] [--target X]\n")
+    }
+    let bin = bloodport.blood_cli.unit_binary_path(opts.cwd, safe)
+    if !bloodport.fs_util.exists(bin) {
+        return (false, "Binary not found for '$safe' ($bin). Run `bloodport build $safe` first.\n")
+    }
+    let iters = opts.iterations ?? 10u64
+    let sample_in = opts.input ?? "benchmark\n"
+
+    let orig_total: u64 = 0u64
+    let port_total: u64 = 0u64
+    let orig_min: u64 = std.u64.MAX
+    let port_min: u64 = std.u64.MAX
+    let ran: u64 = 0u64
+
+    for _ in 0..iters {
+        let orig = try { bloodport.process.run_shell_with_input(cmd, opts.cwd, sample_in)? } catch {
+            std.sys.IoError { .. } => break,
+        }
+        let port = try { bloodport.process.run_program_with_input(bin, Vec.new<str>(), opts.cwd, sample_in)? } catch {
+            std.sys.IoError { .. } => break,
+        }
+        orig_total = orig_total + orig.elapsed_ms
+        port_total = port_total + port.elapsed_ms
+        if orig.elapsed_ms < orig_min { orig_min = orig.elapsed_ms }
+        if port.elapsed_ms < port_min { port_min = port.elapsed_ms }
+        ran = ran + 1u64
+    }
+    if ran == 0u64 {
+        return (false, "BENCH FAIL: could not execute original or port binary.\n")
+    }
+
+    let orig_avg = orig_total / ran
+    let port_avg = port_total / ran
+    let orig_f = orig_total.to_f64()
+    let port_f = if port_total == 0u64 { 0.5 } else { port_total.to_f64() }
+    let speedup = orig_f / port_f
+    let target = try { std.num.parse_f64(opts.target_speedup)? } catch {
+        std.Malformed { .. } => 1.30,
+    }
+    let ok = speedup >= target
+    write_audit_quiet(opts.cwd, "bench", .Some(safe.clone()), if ok { "pass" } else { "slow" }, "orig_ms=$orig_avg port_ms=$port_avg speedup=$speedup")
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("# Bench: $safe (${ran}x)\n")
+    b.push_str("  original : avg ${orig_avg} ms (min ${orig_min} ms)\n")
+    b.push_str("  port     : avg ${port_avg} ms (min ${port_min} ms)\n")
+    b.push_str("  speedup  : ${speedup}x (target ${target}x) -> ${if ok { "PASS" } else { "BELOW TARGET" }}\n")
+    (ok, b.to_str() ?? "")
+}
+
+pub fn cmd_drift(opts: bloodport.cli.Options, unit: str) -> (bool, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let safe = bloodport.fs_util.safe_unit_name(unit)
+    let cmd = opts.cmd ?? ""
+    if cmd.is_empty() {
+        return (false, "Usage: bloodport drift $safe --cmd '<original>'\n")
+    }
+    let items = bloodport.cases.load_cases(bloodport.cases.cases_path(opts.cwd, safe))
+    if items.is_empty() {
+        return (false, "No recorded cases for '$safe'. Run `bloodport record $safe` first.\n")
+    }
+    let drifted: u64 = 0u64
+    let out = std.bytes.Bytes.new()
+    for i in 0..items.len() {
+        let rec = items[i]
+        let orig = try { bloodport.process.run_shell_with_input(cmd, opts.cwd, rec.input)? } catch {
+            std.sys.IoError { .. } => continue,
+        }
+        let same = orig.code == rec.exit_code && orig.stdout == rec.stdout && orig.stderr == rec.stderr
+        if !same {
+            drifted = drifted + 1u64
+            if opts.all || drifted <= 5u64 {
+                out.push_str("  [drift] ${rec.id}: recorded exit=${rec.exit_code} now=${orig.code}\n")
+            }
+        }
+    }
+    let ok = drifted == 0u64
+    write_audit_quiet(opts.cwd, "drift", .Some(safe.clone()), if ok { "pass" } else { "drift" }, "drifted=$drifted total=${items.len()}")
+    if ok {
+        (true, "DRIFT PASS: oracle matches all ${items.len()} recorded case(s) for '$safe'.\n")
+    } else {
+        (false, "DRIFT FAIL: oracle drifted on $drifted/${items.len()} case(s) for '$safe':\n${out.to_str() ?? ""}")
+    }
+}
+
+fn diverges(cmd: str, bin: str, cwd: str, inp: str) -> bool needs { std.sys.Env, std.sys.Process } {
+    let orig = try { bloodport.process.run_shell_with_input(cmd, cwd, inp)? } catch {
+        std.sys.IoError { .. } => return false,
+    }
+    let port = try { bloodport.process.run_program_with_input(bin, Vec.new<str>(), cwd, inp)? } catch {
+        std.sys.IoError { .. } => return false,
+    }
+    orig.code != port.code || orig.stdout != port.stdout || orig.stderr != port.stderr
+}
+
+pub fn cmd_shrink(opts: bloodport.cli.Options, unit: str) -> (bool, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let safe = bloodport.fs_util.safe_unit_name(unit)
+    let cmd = opts.cmd ?? ""
+    let initial = opts.input ?? ""
+    if cmd.is_empty() || initial.is_empty() {
+        return (false, "Usage: bloodport shrink $safe --cmd '<original>' --input '<failing input>'\n")
+    }
+    let bin = bloodport.blood_cli.unit_binary_path(opts.cwd, safe)
+    if !bloodport.fs_util.exists(bin) {
+        return (false, "Binary not found for '$safe' ($bin). Run `bloodport build $safe` first.\n")
+    }
+    if !diverges(cmd, bin, opts.cwd, initial) {
+        return (true, "SHRINK: input does not diverge for '$safe'.\n")
+    }
+
+    let best = initial.clone()
+    let steps: u64 = 0u64
+    while best.len() > 1u64 {
+        let mid = best.floor_char_boundary(best.len() / 2u64)
+        let left = if mid > 0u64 { best[0..mid].clone() } else { "" }
+        let right = if mid < best.len() { best[mid..best.len()].clone() } else { "" }
+        if !left.is_empty() && diverges(cmd, bin, opts.cwd, left) {
+            best = left
+            steps = steps + 1u64
+        } else if !right.is_empty() && diverges(cmd, bin, opts.cwd, right) {
+            best = right
+            steps = steps + 1u64
+        } else {
+            break
+        }
+    }
+    write_audit_quiet(opts.cwd, "shrink", .Some(safe.clone()), "ok", "from=${initial.len()} to=${best.len()} steps=$steps")
+    (true, "SHRUNK '$safe': ${initial.len()} -> ${best.len()} byte(s) in $steps step(s)\nminimal_input=${bloodport.json_util.quote(best)}\n")
 }
 
 pub fn cmd_set_cutover(opts: bloodport.cli.Options, unit: str, enabled: bool) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {

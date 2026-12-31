@@ -65,9 +65,29 @@ fn dispatch(raw_args: Vec<str>) -> bool needs { std.sys.Stdio, std.sys.Fs, std.s
         let (ok, text) = bloodport.workflow.cmd_build(opts, unit)?
         write_out(text)
         ok
-    } else if cmd == "diff" || cmd == "shadow" || cmd == "canary" || cmd == "drift" {
+    } else if cmd == "diff" || cmd == "shadow" || cmd == "canary" {
         let unit = require_unit(pos, cmd)?
         let (ok, text) = bloodport.workflow.cmd_diff(opts, unit)
+        write_out(text)
+        ok
+    } else if cmd == "drift" {
+        let unit = require_unit(pos, cmd)?
+        let (ok, text) = bloodport.workflow.cmd_drift(opts, unit)
+        write_out(text)
+        ok
+    } else if cmd == "fuzz" {
+        let unit = require_unit(pos, cmd)?
+        let (ok, text) = bloodport.workflow.cmd_fuzz(opts, unit)
+        write_out(text)
+        ok
+    } else if cmd == "bench" {
+        let unit = require_unit(pos, cmd)?
+        let (ok, text) = bloodport.workflow.cmd_bench(opts, unit)
+        write_out(text)
+        ok
+    } else if cmd == "shrink" {
+        let unit = require_unit(pos, cmd)?
+        let (ok, text) = bloodport.workflow.cmd_shrink(opts, unit)
         write_out(text)
         ok
     } else if cmd == "gate" {
@@ -122,7 +142,7 @@ fn dispatch(raw_args: Vec<str>) -> bool needs { std.sys.Stdio, std.sys.Fs, std.s
         let unit = require_unit(pos, cmd)?
         write_out(bloodport.workflow.cmd_cases(opts, unit)?)
         true
-    } else if cmd == "bench" || cmd == "fuzz" || cmd == "mutate" || cmd == "challenge" || cmd == "shrink" {
+    } else if cmd == "mutate" || cmd == "challenge" {
         let unit = require_unit(pos, cmd)?
         let (ok, text) = bloodport.workflow.cmd_diff(opts, unit)
         write_out(text)

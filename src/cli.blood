@@ -66,6 +66,7 @@ pub fn help_text() -> str {
     b.push_str("  --write             Write deduplicated cases or .mcp.json\n")
     b.push_str("  --input <text>      Failing input for shrink\n")
     b.push_str("  --limit <n>         Maximum source files scanned by analyze (default: 2000)\n")
+    b.push_str("  --strict            Run blood lint and --asan/--ubsan tests in gate\n")
     b.push_str("  -h, --help          Print help\n")
     b.push_str("  -V, --version       Print version\n")
     b.to_str() ?? ""

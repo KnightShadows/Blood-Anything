@@ -93,6 +93,17 @@ pub fn build_unit(cwd: str, unit: str) -> bloodport.process.Captured needs { std
     bloodport.process.run_program(find_blood_bin(), args, dir)?
 }
 
+pub fn build_unit_release(cwd: str, unit: str) -> bloodport.process.Captured needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let safe = bloodport.fs_util.safe_unit_name(unit)
+    let dir = unit_dir(cwd, safe)
+    let args = Vec.new<str>()
+    args.push("build")
+    args.push("--release")
+    args.push("-o")
+    args.push("$safe.exe")
+    bloodport.process.run_program(find_blood_bin(), args, dir)?
+}
+
 pub fn check_unit(cwd: str, unit: str) -> bloodport.process.Captured needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
     let safe = bloodport.fs_util.safe_unit_name(unit)
     let dir = unit_dir(cwd, safe)
@@ -101,10 +112,28 @@ pub fn check_unit(cwd: str, unit: str) -> bloodport.process.Captured needs { std
     bloodport.process.run_program(find_blood_bin(), args, dir)?
 }
 
+pub fn lint_unit(cwd: str, unit: str) -> bloodport.process.Captured needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let safe = bloodport.fs_util.safe_unit_name(unit)
+    let dir = unit_dir(cwd, safe)
+    let args = Vec.new<str>()
+    args.push("lint")
+    bloodport.process.run_program(find_blood_bin(), args, dir)?
+}
+
 pub fn test_unit(cwd: str, unit: str) -> bloodport.process.Captured needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
     let safe = bloodport.fs_util.safe_unit_name(unit)
     let dir = unit_dir(cwd, safe)
     let args = Vec.new<str>()
     args.push("test")
+    bloodport.process.run_program(find_blood_bin(), args, dir)?
+}
+
+pub fn test_unit_strict(cwd: str, unit: str) -> bloodport.process.Captured needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let safe = bloodport.fs_util.safe_unit_name(unit)
+    let dir = unit_dir(cwd, safe)
+    let args = Vec.new<str>()
+    args.push("test")
+    args.push("--asan")
+    args.push("--ubsan")
     bloodport.process.run_program(find_blood_bin(), args, dir)?
 }
