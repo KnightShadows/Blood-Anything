@@ -169,7 +169,7 @@ pub fn cmd_build(opts: bloodport.cli.Options, unit: str) -> (bool, str) needs { 
     }
 }
 
-pub fn cmd_diff(opts: bloodport.cli.Options, unit: str) -> (bool, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+pub fn cmd_diff(opts: bloodport.cli.Options, unit: str) -> (bool, str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let safe = bloodport.fs_util.safe_unit_name(unit)
     let cpath = bloodport.cases.cases_path(opts.cwd, safe)
     let items = bloodport.cases.load_cases(cpath)
@@ -530,8 +530,8 @@ pub fn cmd_package(opts: bloodport.cli.Options, unit: str) -> str needs { std.sy
     let dir = bloodport.blood_cli.unit_dir(opts.cwd, safe)
     let port_path = bloodport.fs_util.join_path(dir, "src/port.blood")
     let src = try { std.sys.Fs.read_text(port_path)? } catch {
-        std.sys.IoError { .. } => "",
-        std.Malformed { .. } => "",
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path: path, kind: kind },
+        std.Malformed { .. } => fail std.sys.IoError { path: port_path, kind: .Invalid },
     }
     let digest = bloodport.sha256.sha256_str(src)
     let manifest_path = bloodport.fs_util.join_path(dir, "dist/SHA256SUMS")
@@ -575,9 +575,13 @@ pub fn cmd_rules(opts: bloodport.cli.Options, positionals: Vec<str>) -> str need
         bloodport.fs_util.append_line(rules_path, "- $rule")?
         return "Added rule to $rules_path: $rule\n"
     }
-    let custom = try { std.sys.Fs.read_text(rules_path)? } catch {
-        std.sys.IoError { .. } => "",
-        std.Malformed { .. } => "",
+    let custom = if bloodport.fs_util.exists(rules_path) {
+        try { std.sys.Fs.read_text(rules_path)? } catch {
+            std.sys.IoError { path, kind } => fail std.sys.IoError { path: path, kind: kind },
+            std.Malformed { .. } => fail std.sys.IoError { path: rules_path, kind: .Invalid },
+        }
+    } else {
+        ""
     }
     let b = std.bytes.Bytes.new()
     b.push_str("Built-in rules:\n")

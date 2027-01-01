@@ -231,7 +231,16 @@ pub fn run_mcp_stdio() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.P
                 .None => break,
             }
             let line_str = try { std.text.from_utf8_slice(view[0..nl])? } catch {
-                std.Malformed { .. } => "",
+                std.Malformed { at } => {
+                    let rem_start = nl + 1u64
+                    let rem = std.bytes.Bytes.with_capacity(view.len() - rem_start)
+                    if rem_start < view.len() {
+                        rem.push_bytes(view[rem_start..view.len()])
+                    }
+                    pending = rem
+                    respond_error("null", -32700, "invalid UTF-8 in JSON-RPC request at byte $at")
+                    continue
+                },
             }
             let rem_start = nl + 1u64
             let rem = std.bytes.Bytes.with_capacity(view.len() - rem_start)
